@@ -2,11 +2,17 @@ module tests
 
 // The README's examples, answered as the README says. Its types are the tests' `NewUser` and `User`,
 // of the module `tests` where the README's are of `app`.
+import avin.net.http.{FromParam, ServerRequest}
 import dev.avinlang.json.Json
 import dev.turbineserver.json_body
 import dev.turbineserver.openapi
 import dev.turbineserver.openapi.{Info, Server}
-import dev.turbineserver.turbine.{About, get, HeaderName, Headers, host, post, router}
+
+import dev.turbineserver.turbine.{
+  About, ChoiceValue, FromSegment, get, HeaderName, Headers, host, Input, IntegerValue, ParamSchema,
+  ParamType, post, Query, router, Source, StatusError
+}
+
 import dev.turbineserver.turbine.testing.TestClient
 
 val readmeApi = router
@@ -141,3 +147,71 @@ readmeHost()
   )
   assertEq(apiDoc("paths").keys, ["/users", "/users/{id}"])
   assertEq(made(openapi.document(readmeSites, Info("Users", "1.0.0")))("paths").keys, ["/"])
+
+data MemberId(n: long)
+
+impl FromParam for MemberId
+  static parse(text: string) -> Option[MemberId] =
+    text.toLongOption().filter(n -> n >= 1).map(n -> MemberId(n))
+  static kind() -> string = "a member's number"
+
+impl ParamType for MemberId
+  static paramSchema() -> ParamSchema =
+    ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A member's number")
+
+impl Input for MemberId
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[MemberId, StatusError] =
+    long.read(r, param).map(n -> MemberId(n))
+  static valueType() -> Option[FieldType] = long.valueType()
+  static valueSchema() -> Option[ParamSchema] = Some(MemberId.paramSchema())
+
+data MemberOrder
+  Newest
+  Oldest
+
+impl FromParam for MemberOrder
+  static parse(text: string) -> Option[MemberOrder] = text match
+    "newest" -> Some(Newest)
+    "oldest" -> Some(Oldest)
+    _ -> None
+  static kind() -> string = "newest or oldest"
+
+impl ParamType for MemberOrder
+  static paramSchema() -> ParamSchema = ParamSchema(ChoiceValue(["newest", "oldest"]))
+
+data MemberPage(order: MemberOrder = Newest, after: Option[MemberId]) derives Query
+
+val members = router
+  get("/members/:id", (id: MemberId, p: MemberPage) -> s"member ${id.n}")
+
+@test("README: the parameter schemas of types of the program's own")
+readmeParameterSchemas()
+  val doc = made(openapi.document(members, Info("Members", "1.0.0")))
+  assertEq(problemsOf(doc), Vector.empty[string]())
+  assertEq(
+    doc("paths")("/members/{id}")("get")("parameters").pretty(),
+    parsed(
+      """
+      [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {"type": "integer", "minimum": 1, "format": "int64", "description": "A member's number"}
+        },
+        {
+          "name": "order",
+          "in": "query",
+          "required": false,
+          "schema": {"type": "string", "enum": ["newest", "oldest"]}
+        },
+        {
+          "name": "after",
+          "in": "query",
+          "required": false,
+          "schema": {"type": "integer", "minimum": 1, "format": "int64", "description": "A member's number"}
+        }
+      ]"""
+    ).pretty(),
+  )

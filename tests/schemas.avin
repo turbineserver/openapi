@@ -1,16 +1,15 @@
 module tests
 
 // Request bodies and responses carrying JSON Schemas: definitions lifted into components, a type read
-// and written as two components, recursive and generic types, answers of one status merged, the
-// schema of each parameter type, and the problems that leave a router without a document.
+// and written as two components, recursive and generic types, answers of one status merged, and the
+// problems that leave a router without a document.
 import avin.net.http.{Response, ServerRequest}
 import dev.avinlang.json.{JsonSchema, RefType, SchemaDef, SchemaField, SchemaVariant, StringType}
 import dev.turbineserver.json_body.{Accepted, Created, Json, JsonStatus}
 import dev.turbineserver.openapi.{DuplicateOperationId, SchemaClash, TemplateClash}
 
 import dev.turbineserver.turbine.{
-  About, Answer, Content, delete, FromRequest, get, InQuery, Input, Parameter, post, Reply, router,
-  Source, StatusError
+  About, Answer, Content, delete, get, post, Reply, router, StatusError
 }
 
 private val userSchema = """
@@ -384,62 +383,6 @@ mergedDefaults() = assertEq(
     }"""
   ).render,
   )
-
-// The type `name` of the built-in module.
-private plain(name: string) -> FieldType = FieldType(name, "", Vector.empty[FieldType](), false)
-
-// An input that reads query parameters of every kind of type.
-data Kinds()
-
-impl Input for Kinds
-  static source() -> Source = FromRequest
-  static read(r: ServerRequest, param: string) -> Result[Kinds, StatusError] = Ok(Kinds)
-  static parameters() -> Vector[Parameter] = [
-    Parameter("b", InQuery, [plain("bool")], true),
-    Parameter("r", InQuery, [plain("real")], true),
-    Parameter(
-      "u",
-      InQuery,
-      [FieldType("Uuid", "avin.uuid", Vector.empty[FieldType](), false)],
-      true,
-    ),
-    Parameter("c", InQuery, [FieldType("Color", "tests", Vector.empty[FieldType](), false)], true),
-    Parameter("none", InQuery, Vector.empty[FieldType](), false),
-    Parameter("two", InQuery, [plain("int"), plain("string")], true),
-  ]
-
-@test(
-  "a parameter's schema: `bool`, `real`, `Uuid`, a type of the program's own as a string, one of no type as a string, one of two types as both"
-)
-parameterTypes() = assertDocument(
-  router
-    get("/kinds", (k: Kinds) -> "ok"),
-  """
-  {
-    "openapi": "3.1.1",
-    "info": {"title": "Test", "version": "1.0.0"},
-    "paths": {
-      "/kinds": {
-        "get": {
-          "parameters": [
-            {"name": "b", "in": "query", "required": true, "schema": {"type": "boolean"}},
-            {"name": "r", "in": "query", "required": true, "schema": {"type": "number", "format": "double"}},
-            {"name": "u", "in": "query", "required": true, "schema": {"type": "string", "format": "uuid"}},
-            {"name": "c", "in": "query", "required": true, "schema": {"type": "string"}},
-            {"name": "none", "in": "query", "required": false, "schema": {"type": "string"}},
-            {
-              "name": "two",
-              "in": "query",
-              "required": true,
-              "schema": {"allOf": [{"type": "integer", "format": "int32"}, {"type": "string"}]}
-            }
-          ],
-          "responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}
-        }
-      }
-    }
-  }"""
-)
 
 // A schema of one definition, `name`, an object of the one string field `field`.
 private hand(name: string, field: string) -> JsonSchema = JsonSchema(

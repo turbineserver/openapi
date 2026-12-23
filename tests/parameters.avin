@@ -1,0 +1,217 @@
+module tests
+
+// The schemas of parameters: each kind of value a type's `ParamSchema` may say, its `format` and
+// `description`, the built-in types, types of the program's own in the path, the query and the headers,
+// and a parameter read as several types or as none.
+import avin.net.http.{FromParam, Handler, Response, ServerRequest}
+import avin.uuid.Uuid
+import dev.avinlang.json.Json
+
+import dev.turbineserver.turbine.{
+  About, BoolValue, ChoiceValue, FromRequest, FromSegment, get, Headers, InQuery, Input,
+  IntegerValue, Parameter, ParamSchema, ParamType, Query, RealValue, router, Router, Source,
+  StatusError, TextValue
+}
+
+// An input of one query parameter for each of `Shaped`'s schemas, so every shape of one can be said
+// without a type to read it.
+data Shaped()
+
+private shaped(name: string, schema: ParamSchema) -> Parameter =
+  Parameter(name, InQuery, Vector.empty[FieldType](), false, schemas = [schema])
+
+impl Input for Shaped
+  static source() -> Source = FromRequest
+  static read(r: ServerRequest, param: string) -> Result[Shaped, StatusError] = Ok(Shaped)
+  static parameters() -> Vector[Parameter] = [
+    shaped("text", ParamSchema(TextValue())),
+    shaped("pattern", ParamSchema(TextValue(pattern = "^[a-z]+$"))),
+    shaped("shortest", ParamSchema(TextValue(minLength = Some(0)))),
+    shaped("longest", ParamSchema(TextValue(maxLength = Some(8)))),
+    shaped("bounded", ParamSchema(TextValue("a", Some(1), Some(8)))),
+    shaped("integer", ParamSchema(IntegerValue())),
+    shaped("least", ParamSchema(IntegerValue(minimum = Some(0)))),
+    shaped("most", ParamSchema(IntegerValue(maximum = Some(-1)))),
+    shaped(
+      "longs",
+      ParamSchema(IntegerValue(Some(-9223372036854775807), Some(9223372036854775807))),
+    ),
+    shaped("real", ParamSchema(RealValue())),
+    shaped("ratio", ParamSchema(RealValue(Some(0.5), Some(10.0)))),
+    shaped("infinite", ParamSchema(RealValue(Some(-1.0 / 0.0), Some(1.0 / 0.0)))),
+    shaped("nan", ParamSchema(RealValue(Some(0.0 / 0.0), Some(1.5)))),
+    shaped("flag", ParamSchema(BoolValue)),
+    shaped("choice", ParamSchema(ChoiceValue(["b", "a"]))),
+    shaped("formatted", ParamSchema(TextValue(), "email")),
+    shaped("described", ParamSchema(TextValue(), description = "A name")),
+    shaped("both", ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A number")),
+  ]
+
+// The parameters of the one operation of `GET path` in the document of `r`.
+private parametersAt(r: Router, path: string) -> Json
+  val d = documentOf(r)
+  assertEq(problemsOf(d), Vector.empty[string]())
+  d("paths")(path)("get")("parameters")
+
+// Each parameter of `ps` as its name and its schema.
+private schemasByName(ps: Json) -> Vector[(string, string)] = ps.asVector.get.map(
+  p -> (p("name").asString.get, p("schema").render)
+)
+
+// The schema of each name, written as `render` writes it.
+private rendered(expected: Vector[(string, string)]) -> Vector[(string, string)] = expected.map(
+  e -> (e.0, parsed(e.1).render)
+)
+
+@test("each kind of value is its JSON Schema keywords, then its format and description")
+everyShape() = assertEq(
+  schemasByName(parametersAt(router().get("/shaped", (s: Shaped) -> "ok"), "/shaped")),
+  rendered(
+    [
+      ("text", "{\"type\": \"string\"}"),
+      ("pattern", "{\"type\": \"string\", \"pattern\": \"^[a-z]+$\"}"),
+      ("shortest", "{\"type\": \"string\", \"minLength\": 0}"),
+      ("longest", "{\"type\": \"string\", \"maxLength\": 8}"),
+      ("bounded", "{\"type\": \"string\", \"pattern\": \"a\", \"minLength\": 1, \"maxLength\": 8}"),
+      ("integer", "{\"type\": \"integer\"}"),
+      ("least", "{\"type\": \"integer\", \"minimum\": 0}"),
+      ("most", "{\"type\": \"integer\", \"maximum\": -1}"),
+      (
+        "longs",
+        "{\"type\": \"integer\", \"minimum\": -9223372036854775807, \"maximum\": 9223372036854775807}",
+      ),
+      ("real", "{\"type\": \"number\"}"),
+      ("ratio", "{\"type\": \"number\", \"minimum\": 0.5, \"maximum\": 10.0}"),
+      ("infinite", "{\"type\": \"number\"}"),
+      ("nan", "{\"type\": \"number\", \"maximum\": 1.5}"),
+      ("flag", "{\"type\": \"boolean\"}"),
+      ("choice", "{\"type\": \"string\", \"enum\": [\"b\", \"a\"]}"),
+      ("formatted", "{\"type\": \"string\", \"format\": \"email\"}"),
+      ("described", "{\"type\": \"string\", \"description\": \"A name\"}"),
+      (
+        "both",
+        "{\"type\": \"integer\", \"minimum\": 1, \"format\": \"int64\", \"description\": \"A number\"}",
+      ),
+    ]
+  ),
+)
+
+data Plain(s: string, i: int, l: long, r: real, b: bool, u: Uuid, maybe: Option[Uuid]) derives Query
+
+@test("the built-in types, and an `Option` of one as the type it holds")
+builtInTypes() = assertEq(
+  schemasByName(parametersAt(router().get("/plain", (p: Plain) -> "ok"), "/plain")),
+  rendered(
+    [
+      ("s", "{\"type\": \"string\"}"),
+      ("i", "{\"type\": \"integer\", \"format\": \"int32\"}"),
+      ("l", "{\"type\": \"integer\", \"format\": \"int64\"}"),
+      ("r", "{\"type\": \"number\", \"format\": \"double\"}"),
+      ("b", "{\"type\": \"boolean\"}"),
+      ("u", "{\"type\": \"string\", \"format\": \"uuid\"}"),
+      ("maybe", "{\"type\": \"string\", \"format\": \"uuid\"}"),
+    ]
+  ),
+)
+
+// A ticket's number, of the program's own, read from the path, the query and a header.
+data TicketId(n: long)
+
+impl FromParam for TicketId
+  static parse(text: string) -> Option[TicketId] = text.toLongOption().map(n -> TicketId(n))
+  static kind() -> string = "a ticket's number"
+
+impl ParamType for TicketId
+  static paramSchema() -> ParamSchema =
+    ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A ticket")
+
+impl Input for TicketId
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[TicketId, StatusError] =
+    long.read(r, param).map(n -> TicketId(n))
+  static valueType() -> Option[FieldType] = long.valueType()
+  static valueSchema() -> Option[ParamSchema] = Some(TicketId.paramSchema())
+
+// A type that says nothing of what it reads.
+data Note(text: string)
+
+impl FromParam for Note
+  static parse(text: string) -> Option[Note] = Some(Note(text))
+  static kind() -> string = "a note"
+
+impl ParamType for Note
+
+data Linked(after: Option[TicketId], note: Note) derives Query
+
+data Acting(parent: TicketId) derives Headers
+
+private val ticket = "{\"type\": \"integer\", \"minimum\": 1, \"format\": \"int64\", \"description\": \"A ticket\"}"
+
+@test("a type of the program's own says its schema in the path, the query and the headers")
+ownTypes() = assertEq(
+  schemasByName(
+    parametersAt(
+      router().get("/tickets/:id", (id: TicketId, l: Linked, a: Acting) -> "ok"),
+      "/tickets/{id}",
+    ),
+  ),
+  rendered(
+    [
+      ("id", ticket),
+      ("after", ticket),
+      ("note", "{\"type\": \"string\"}"),
+      ("parent", ticket),
+    ]
+  ),
+)
+
+@test("the description of a type is the schema's, and the route's is the parameter's")
+twoDescriptions()
+  val r = router
+    get(
+      "/tickets/:id",
+      (id: TicketId) -> "ok",
+      about = About("One ticket", parameters = {"id": "The one to show"}),
+    )
+  val p = parametersAt(r, "/tickets/{id}").asVector.get(0)
+  assertEq(p("description"), Json.Str("The one to show"))
+  assertEq(p("schema"), parsed(ticket))
+
+data Numbered(id: int) derives Query
+
+data Labelled(id: string) derives Query
+
+data Counted(id: int) derives Query
+
+@test("a parameter read as two types is all of their schemas")
+twoTypes() = assertEq(
+  schemasByName(
+    parametersAt(router().get("/two", (n: Numbered, l: Labelled) -> "ok"), "/two"),
+  ),
+  rendered(
+    [
+      (
+        "id",
+        "{\"allOf\": [{\"type\": \"integer\", \"format\": \"int32\"}, {\"type\": \"string\"}]}",
+      ),
+    ]
+  ),
+)
+
+@test("a parameter read twice as one type has its schema once")
+oneTypeTwice() = assertEq(
+  schemasByName(
+    parametersAt(router().get("/twice", (n: Numbered, c: Counted) -> "ok"), "/twice"),
+  ),
+  rendered([("id", "{\"type\": \"integer\", \"format\": \"int32\"}")]),
+)
+
+@test("a path parameter a raw handler does not say the type of is a string")
+noSchemas()
+  val raw: Handler = _ -> Response.text(200, "raw")
+  val r = router().get("/raw/:id", raw)
+  assertEq(r.endpoints()(0).parameters(0).schemas, Vector.empty[ParamSchema]())
+  assertEq(
+    schemasByName(parametersAt(r, "/raw/{id}")),
+    rendered([("id", "{\"type\": \"string\"}")]),
+  )

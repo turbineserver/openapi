@@ -9,8 +9,8 @@ the schemas of JSON bodies and replies from [json-body](https://github.com/turbi
 
 ```hocon
 dependencies {
-  turbine { git = "github.com/turbineserver/turbine", version = "0.0.21" }
-  openapi { git = "github.com/turbineserver/openapi", version = "0.0.3" }
+  turbine { git = "github.com/turbineserver/turbine", version = "0.0.22" }
+  openapi { git = "github.com/turbineserver/openapi", version = "0.0.4" }
   json-body { git = "github.com/turbineserver/json-body", version = "0.0.8" }
   json { git = "github.com/avin-lang/json", version = "0.0.10" }
 }
@@ -148,13 +148,96 @@ The handler reads both headers, and the operation's `parameters` are the one:
 [{"name": "x-request-id", "in": "header", "required": false, "schema": {"type": "string"}}]
 ```
 
-**Parameter schemas.** A parameter read as an `int` or a `long` is an `integer` of the format `int32` or
-`int64`, a `real` a `number` (`double`), a `bool` a `boolean` and a `Uuid` a `string` (`uuid`). Any
-other type, and a parameter nothing says the type of, as a raw handler's, is a `string`: a parameter is
-text, and turbine says only the name of a type of the program's own. A parameter read as several
-types is all of their schemas (`allOf`). A `*name` parameter's value may hold `/`, which an OpenAPI path
-parameter does not; the document says what turbine knows, and a reader takes `{name}` as the rest of
-the path.
+**Parameter schemas.** A parameter's schema is what the type it is read as says of itself, turbine's
+`ParamSchema`, written as a JSON Schema:
+
+| The type's value | The schema |
+| --- | --- |
+| `TextValue(pattern, minLength, maxLength)` | `"type": "string"`, with `pattern`, `minLength` and `maxLength` where given |
+| `IntegerValue(minimum, maximum)` | `"type": "integer"`, with `minimum` and `maximum` where given |
+| `RealValue(minimum, maximum)` | `"type": "number"`, with `minimum` and `maximum` where given; an infinity or a NaN is no bound |
+| `BoolValue` | `"type": "boolean"` |
+| `ChoiceValue(choices)` | `"type": "string"`, with the choices as its `enum` |
+
+The type's `format` and `description` are the schema's where it gives them; the description an `About`
+gives a parameter is the parameter's own. So an `int` is an `integer` of the format `int32`, a `long`
+of `int64`, a `real` a `number` (`double`), a `Uuid` a `string` (`uuid`), and an `Option` has the schema
+of what it holds. A type of the program's own says its schema as a `ParamType`, and one read from the
+path through its `Input`'s `valueSchema`:
+
+```avin
+import avin.net.http.{FromParam, ServerRequest}
+import dev.turbineserver.turbine.{
+  ChoiceValue, FromSegment, Input, IntegerValue, ParamSchema, ParamType, Query, Source, StatusError
+}
+
+data MemberId(n: long)
+
+impl FromParam for MemberId
+  static parse(text: string) -> Option[MemberId] =
+    text.toLongOption().filter(n -> n >= 1).map(n -> MemberId(n))
+  static kind() -> string = "a member's number"
+
+impl ParamType for MemberId
+  static paramSchema() -> ParamSchema =
+    ParamSchema(IntegerValue(minimum = Some(1)), "int64", "A member's number")
+
+impl Input for MemberId
+  static source() -> Source = FromSegment
+  static read(r: ServerRequest, param: string) -> Result[MemberId, StatusError] =
+    long.read(r, param).map(n -> MemberId(n))
+  static valueType() -> Option[FieldType] = long.valueType()
+  static valueSchema() -> Option[ParamSchema] = Some(MemberId.paramSchema())
+
+data MemberOrder
+  Newest
+  Oldest
+
+impl FromParam for MemberOrder
+  static parse(text: string) -> Option[MemberOrder] = text match
+    "newest" -> Some(Newest)
+    "oldest" -> Some(Oldest)
+    _ -> None
+  static kind() -> string = "newest or oldest"
+
+impl ParamType for MemberOrder
+  static paramSchema() -> ParamSchema = ParamSchema(ChoiceValue(["newest", "oldest"]))
+
+data MemberPage(order: MemberOrder = Newest, after: Option[MemberId]) derives Query
+
+val members = router
+  get("/members/:id", (id: MemberId, p: MemberPage) -> s"member ${id.n}")
+```
+
+The operation's `parameters` are:
+
+```json
+[
+  {
+    "name": "id",
+    "in": "path",
+    "required": true,
+    "schema": {"type": "integer", "minimum": 1, "format": "int64", "description": "A member's number"}
+  },
+  {
+    "name": "order",
+    "in": "query",
+    "required": false,
+    "schema": {"type": "string", "enum": ["newest", "oldest"]}
+  },
+  {
+    "name": "after",
+    "in": "query",
+    "required": false,
+    "schema": {"type": "integer", "minimum": 1, "format": "int64", "description": "A member's number"}
+  }
+]
+```
+
+A parameter nothing says the type of, as a raw handler's, is a `string`, since a parameter is text, and
+so is a `ParamType` that gives no `paramSchema`. A parameter read as several types whose schemas differ
+is all of them (`allOf`). A `*name` parameter's value may hold `/`, which an OpenAPI path parameter does
+not; a reader takes `{name}` as the rest of the path.
 
 **Responses.** An answer whose status its type does not decide, as a `JsonStatus[T]` reply's, which is
 its value's, is the `default` response, after the numbered ones. Each is described by its status's reason
@@ -211,6 +294,6 @@ Each has a `message`. Every problem is given, in that order.
 ## Tests
 
 `avin test` runs `tests/document.avin` (whole documents of paths, parameters, texts, mounts, hosts and
-the served route), `tests/schemas.avin` (bodies and replies with their schemas as components, and the
-problems) and `tests/readme.avin` (this file's examples). Every document a test makes is also checked
+the served route), `tests/parameters.avin` (the schemas of parameters), `tests/schemas.avin` (bodies
+and replies with their schemas as components, and the problems) and `tests/readme.avin` (this file's examples). Every document a test makes is also checked
 against the rules of OpenAPI 3.1 the add-on relies on.

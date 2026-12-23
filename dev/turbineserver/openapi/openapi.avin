@@ -21,8 +21,8 @@ import avin.net.http.{Handler, reasonPhrase, Response}
 import dev.avinlang.json.{Json, JsonSchema, RefType}
 
 import dev.turbineserver.turbine.{
-  Answer, Content, Endpoint, InHeader, InPath, InQuery, InRest, Parameter, Place, RequestBody,
-  Router
+  Answer, BoolValue, ChoiceValue, Content, Endpoint, InHeader, InPath, InQuery, InRest,
+  IntegerValue, Parameter, ParamSchema, Place, RealValue, RequestBody, Router, TextValue
 }
 
 // The version of the OpenAPI Specification the document follows.
@@ -194,31 +194,46 @@ private parameterJson(p: Parameter) -> Json
   members.addOne(("in", Json.Str(placeName(p.place))))
   if not p.description.isEmpty then members.addOne(("description", Json.Str(p.description)))
   members.addOne(("required", Json.Bool(p.required)))
-  members.addOne(("schema", parameterSchema(p.types)))
+  members.addOne(("schema", parameterSchema(p.schemas)))
   Json.Obj(members.toVector)
 
-private val stringSchema: Json = Json.obj(("type", Json.Str("string")))
+// The schema of a parameter read as each of `schemas`: the one's, all of them where they differ, and a
+// string's where there is none, since a parameter is text.
+private parameterSchema(schemas: Vector[ParamSchema]) -> Json
+  val each = schemas.map(schemaJson).distinct
+  if each.isEmpty then Json.obj(("type", Json.Str("string")))
+  else if each.length == 1 then each(0)
+  else Json.obj(("allOf", Json.Arr(each)))
 
-// The schema of a parameter read as each of `types`: the one type's, all of them where it is read as
-// several, and a string's where nothing says, since a parameter is text.
-private parameterSchema(types: Vector[FieldType]) -> Json
-  val each = types.map(typeSchema).distinct
-  if each.isEmpty then stringSchema else if each.length == 1 then each(0) else Json.obj(
-    ("allOf", Json.Arr(each))
-  )
+// A parameter type's schema as a JSON Schema: the keywords of its value, then its `format` and
+// `description` where it gives them.
+private schemaJson(s: ParamSchema) -> Json
+  val members = Buffer[(string, Json)]()
+  s.value match
+    TextValue(pattern, minLength, maxLength) ->
+      members.addOne(("type", Json.Str("string")))
+      if not pattern.isEmpty then members.addOne(("pattern", Json.Str(pattern)))
+      if minLength is Some(n) then members.addOne(("minLength", Json.Long(long(n))))
+      if maxLength is Some(n) then members.addOne(("maxLength", Json.Long(long(n))))
+    IntegerValue(minimum, maximum) ->
+      members.addOne(("type", Json.Str("integer")))
+      if minimum is Some(n) then members.addOne(("minimum", Json.Long(n)))
+      if maximum is Some(n) then members.addOne(("maximum", Json.Long(n)))
+    RealValue(minimum, maximum) ->
+      members.addOne(("type", Json.Str("number")))
+      if minimum.filter(finite) is Some(x) then members.addOne(("minimum", Json.Real(x)))
+      if maximum.filter(finite) is Some(x) then members.addOne(("maximum", Json.Real(x)))
+    BoolValue -> members.addOne(("type", Json.Str("boolean")))
+    ChoiceValue(choices) ->
+      members.addOne(("type", Json.Str("string")))
+      members.addOne(("enum", Json.Arr(choices.map(c -> Json.Str(c)))))
+  if not s.format.isEmpty then members.addOne(("format", Json.Str(s.format)))
+  if not s.description.isEmpty then members.addOne(("description", Json.Str(s.description)))
+  Json.Obj(members.toVector)
 
-// The schema of a parameter's type: a number of an `int`'s or a `long`'s size, a `real`, a `bool`, a
-// `Uuid`, and a string for any other type, whose text turbine cannot see into.
-private typeSchema(t: FieldType) -> Json =
-  if t.moduleName == "" and t.name == "int" then formatted("integer", "int32")
-  else if t.moduleName == "" and t.name == "long" then formatted("integer", "int64")
-  else if t.moduleName == "" and t.name == "real" then formatted("number", "double")
-  else if t.moduleName == "" and t.name == "bool" then Json.obj(("type", Json.Str("boolean")))
-  else if t.moduleName == "avin.uuid" and t.name == "Uuid" then formatted("string", "uuid")
-  else stringSchema
-
-private formatted(kind: string, format: string) -> Json =
-  Json.obj(("type", Json.Str(kind)), ("format", Json.Str(format)))
+// Whether `x` is a number JSON can write, which a NaN and an infinity are not; a bound that is
+// neither is left out of a schema.
+private finite(x: real) -> bool = x - x == 0.0
 
 // A request body: the contents it says it may be, or any content where it says none. A handler that
 // reads the body is not called without one, so it is required.
