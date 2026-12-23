@@ -7,7 +7,8 @@ import dev.turbineserver.openapi
 import dev.turbineserver.openapi.{Info, Server}
 
 import dev.turbineserver.turbine.{
-  About, BodyStream, delete, Describe, get, host, mount, PathRest, post, put, Query, route, router
+  About, BodyStream, delete, Describe, get, HeaderName, Headers, host, mount, PathRest, post, put,
+  Query, route, router
 }
 
 import dev.turbineserver.turbine.testing.TestClient
@@ -198,6 +199,166 @@ mounted()
       }
     }"""
   )
+
+@test(
+  "a mounted handler taking more path inputs than its pattern binds types the prefix's parameter"
+)
+mountedPrefixRead()
+  val posts = router
+    get("/:post", (org: long, post: int) -> s"$org $post")
+  assertDocument(
+    router
+      mount("/orgs/:org/posts", posts),
+    """
+    {
+      "openapi": "3.1.1",
+      "info": {"title": "Test", "version": "1.0.0"},
+      "paths": {
+        "/orgs/{org}/posts/{post}": {
+          "get": {
+            "parameters": [
+              {"name": "org", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}},
+              {"name": "post", "in": "path", "required": true, "schema": {"type": "integer", "format": "int32"}}
+            ],
+            "responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}
+          }
+        }
+      }
+    }"""
+  )
+
+// The document of a `GET /me` route answering a string, with exactly the parameters `parameters`, a
+// JSON array, and no `parameters` at all where that is empty.
+private meDocument(parameters: string) -> string
+  val listed = if parameters.isEmpty then "" else s"\"parameters\": $parameters,"
+  s"""
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/me": {
+        "get": {
+          $listed
+          "responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}
+        }
+      }
+    }
+  }"""
+
+data Caller(
+    @Describe("The caller's key") apiKey: string,
+    @HeaderName("X-Request-ID") trace: Option[string],
+    maxForwards: int = 10,
+) derives Headers
+
+@test(
+  "header parameters are named in lower case; one with a default and an `Option` are not required, one with neither is"
+)
+headerParameters() = assertDocument(
+  router
+    get("/me", (c: Caller) -> c.apiKey),
+  meDocument(
+    """
+    [
+      {"name": "api-key", "in": "header", "description": "The caller's key", "required": true, "schema": {"type": "string"}},
+      {"name": "x-request-id", "in": "header", "required": false, "schema": {"type": "string"}},
+      {"name": "max-forwards", "in": "header", "required": false, "schema": {"type": "integer", "format": "int32"}}
+    ]"""
+  ),
+)
+
+@test("an `About` describes a header by its name in any case")
+headerDescribedByAbout() = assertDocument(
+  router
+    get(
+      "/me",
+      (c: Caller) -> c.apiKey,
+      about = About("", parameters = {"X-Request-ID": "To find it in the log"}),
+    ),
+  meDocument(
+    """
+    [
+      {"name": "api-key", "in": "header", "description": "The caller's key", "required": true, "schema": {"type": "string"}},
+      {"name": "x-request-id", "in": "header", "description": "To find it in the log", "required": false, "schema": {"type": "string"}},
+      {"name": "max-forwards", "in": "header", "required": false, "schema": {"type": "integer", "format": "int32"}}
+    ]"""
+  ),
+)
+
+data Accepting(accept: string) derives Headers
+
+@test("an `Accept` header is no parameter")
+acceptLeftOut() = assertDocument(
+  router
+    get("/me", (h: Accepting) -> h.accept),
+  meDocument(""),
+)
+
+data Sending(@HeaderName("CONTENT-TYPE") kind: Option[string]) derives Headers
+
+@test("a `Content-Type` header is no parameter, however its name is written")
+contentTypeLeftOut() = assertDocument(
+  router
+    get("/me", (h: Sending) -> h.kind.getOrElse("")),
+  meDocument(""),
+)
+
+data Credentials(authorization: string) derives Headers
+
+@test("an `Authorization` header is no parameter, not even one the `About` describes")
+authorizationLeftOut() = assertDocument(
+  router
+    get(
+      "/me",
+      (h: Credentials) -> h.authorization,
+      about = About("", parameters = {"Authorization": "A bearer token"}),
+    ),
+  meDocument(""),
+)
+
+data Mixed(authorization: string, accept: string, host: string, contentType: string) derives Headers
+
+@test("the headers beside the ignored ones are still parameters")
+ignoredAmongOthers() = assertDocument(
+  router
+    get("/me", (h: Mixed) -> h.host),
+  meDocument(
+    """
+    [{"name": "host", "in": "header", "required": true, "schema": {"type": "string"}}]"""
+  ),
+)
+
+data Named(accept: string, authorization: Option[string]) derives Query
+
+@test("query parameters of an ignored header's name are parameters")
+ignoredNamesInQuery() = assertDocument(
+  router
+    get("/me", (q: Named) -> q.accept),
+  meDocument(
+    """
+    [
+      {"name": "accept", "in": "query", "required": true, "schema": {"type": "string"}},
+      {"name": "authorization", "in": "query", "required": false, "schema": {"type": "string"}}
+    ]"""
+  ),
+)
+
+data VersionQuery(version: int) derives Query
+
+data VersionHeader(version: Option[string]) derives Headers
+
+@test("a header and a query parameter of one name are two parameters")
+headerAndQueryOfOneName() = assertDocument(
+  router
+    get("/me", (q: VersionQuery, h: VersionHeader) -> s"${q.version}"),
+  meDocument(
+    """
+    [
+      {"name": "version", "in": "query", "required": true, "schema": {"type": "integer", "format": "int32"}},
+      {"name": "version", "in": "header", "required": false, "schema": {"type": "string"}}
+    ]"""
+  ),
+)
 
 val sites = router
   get("/", () -> "home")

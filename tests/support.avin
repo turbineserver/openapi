@@ -59,9 +59,10 @@ private val operationKeys = ["get", "put", "post", "delete", "options", "head", 
 
 // What breaks a rule of OpenAPI 3.1 in `d` that the add-on relies on, one line each: the version and
 // the info's title and version are there; every path begins with `/`; each operation is of a method
-// the specification has; each parameter has a name, a place of `path` or `query` and a schema; a path
-// parameter is required and is in its template, and each of a template's parameters is a path
-// parameter of each of its operations; a request body has content; each response has a description;
+// the specification has; each parameter has a name, a place of `path`, `query` or `header` and a
+// schema; no two of an operation share a name and a place; no header parameter is one the
+// specification ignores; a path parameter is required and is in its template, and each of a
+// template's parameters is a path parameter of each of its operations; a request body has content; each response has a description;
 // each component's name is one the specification allows; and every `$ref` names a component.
 problemsOf(d: Json) -> Vector[string]
   val out = Buffer[string]()
@@ -93,7 +94,13 @@ problemsOf(d: Json) -> Vector[string]
         val name = p.get("name").flatMap(v -> v.asString).getOrElse("")
         val place = p.get("in").flatMap(v -> v.asString).getOrElse("")
         if name.isEmpty then out.addOne(s"$method $path: a parameter without a name")
-        if place != "path" and place != "query" then out.addOne(s"$method $path $name: in $place")
+        if not ["path", "query", "header"].contains(place) then out.addOne(
+          s"$method $path $name: in $place"
+        )
+        if parameters.count(q -> q.get("name") == p.get("name") and q.get("in") == p.get("in")) > 1
+          out.addOne(s"$method $path $name: twice in $place")
+        if place == "header" and ["accept", "content-type", "authorization"].contains(name.toLower)
+          out.addOne(s"$method $path $name: an ignored header")
         if not p.has("schema") then out.addOne(s"$method $path $name: no schema")
         if place == "path" and not (p.get("required") == Some(Json.Bool(true))) then out.addOne(
           s"$method $path $name: not required"

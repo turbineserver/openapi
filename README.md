@@ -9,8 +9,8 @@ the schemas of JSON bodies and replies from [json-body](https://github.com/turbi
 
 ```hocon
 dependencies {
-  turbine { git = "github.com/turbineserver/turbine", version = "0.0.19" }
-  openapi { git = "github.com/turbineserver/openapi", version = "0.0.2" }
+  turbine { git = "github.com/turbineserver/turbine", version = "0.0.21" }
+  openapi { git = "github.com/turbineserver/openapi", version = "0.0.3" }
   json-body { git = "github.com/turbineserver/json-body", version = "0.0.8" }
   json { git = "github.com/avin-lang/json", version = "0.0.10" }
 }
@@ -120,9 +120,33 @@ val described = openapi.document(
 | pattern | its path, each `:name` and `*name` segment as `{name}`, mount prefixes included |
 | method | the operation of its path; a method OpenAPI 3.1 has no operation for (any but `GET`, `PUT`, `POST`, `DELETE`, `OPTIONS`, `HEAD`, `PATCH`, `TRACE`) is left out |
 | `About` | the operation's `summary`, `description`, `tags` and `operationId`, each left out where empty |
-| parameters | `path` parameters, always required, then `query` parameters, required where the type has no default and is no `Option`, each with its description |
+| parameters | `path` parameters, always required, then `query` and `header` parameters in the order the handler first reads them, required where the field has no default and is no `Option`, each with its description |
 | body | the `requestBody`, required, with a media type for each `Content` it reads, or `*/*` where it says none, such as a streamed body |
 | answers | the `responses`, by status in order: a `string`'s or a `Json[T]`'s `200`, a `Created[T]`'s `201`, an `Accepted[T]`'s `202`, a `unit`'s `204`, an `Option`'s `404` |
+
+**Headers.** A header a handler reads through a type that `derives Headers` is a `header` parameter,
+named in lower case. OpenAPI 3.1 ignores a header parameter named `Accept`, `Content-Type` or
+`Authorization`, in any case, so the document leaves those three out: the media types of the request
+body and the responses say the first two, and the last belongs to a security scheme, which the
+document does not declare.
+
+```avin
+import dev.turbineserver.turbine.{HeaderName, Headers}
+
+data Client(
+    @HeaderName("X-Request-ID") requestId: Option[string],
+    authorization: string,
+) derives Headers
+
+val account = router
+  get("/me", (c: Client) -> c.authorization)
+```
+
+The handler reads both headers, and the operation's `parameters` are the one:
+
+```json
+[{"name": "x-request-id", "in": "header", "required": false, "schema": {"type": "string"}}]
+```
 
 **Parameter schemas.** A parameter read as an `int` or a `long` is an `integer` of the format `int32` or
 `int64`, a `real` a `number` (`double`), a `bool` a `boolean` and a `Uuid` a `string` (`uuid`). Any

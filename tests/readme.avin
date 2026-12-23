@@ -6,7 +6,7 @@ import dev.avinlang.json.Json
 import dev.turbineserver.json_body
 import dev.turbineserver.openapi
 import dev.turbineserver.openapi.{Info, Server}
-import dev.turbineserver.turbine.{About, get, host, post, router}
+import dev.turbineserver.turbine.{About, get, HeaderName, Headers, host, post, router}
 import dev.turbineserver.turbine.testing.TestClient
 
 val readmeApi = router
@@ -108,6 +108,26 @@ readmeInfo()
   assertEq(
     described("servers").render,
     "[{\"url\":\"https://api.example.com\",\"description\":\"Production\"}]",
+  )
+
+data Client(
+    @HeaderName("X-Request-ID") requestId: Option[string],
+    authorization: string,
+) derives Headers
+
+val account = router
+  get("/me", (c: Client) -> c.authorization)
+
+@test("README: the header parameters")
+readmeHeaders()
+  val doc = made(openapi.document(account, Info("Users", "1.0.0")))
+  assertEq(problemsOf(doc), Vector.empty[string]())
+  assertEq(
+    doc("paths")("/me")("get")("parameters").pretty(),
+    parsed(
+      """
+      [{"name": "x-request-id", "in": "header", "required": false, "schema": {"type": "string"}}]"""
+    ).pretty(),
   )
 
 val readmeSites = router

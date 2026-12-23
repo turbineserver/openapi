@@ -7,10 +7,11 @@ module dev.turbineserver.openapi
 //   val served = openapi.served(api, Info("Users", "1.0.0"))   // `api` with `GET /openapi.json`
 //
 // Each route is an operation of its path: its `About` gives the summary, description, tags and
-// `operationId`; its parameters are path and query parameters with a schema for the type they are read
-// as; a typed handler's body is the request body and its answers are the responses. A JSON Schema a
-// body or an answer carries, as a `json-body` `Json[T]` does, is the media type's schema, with every
-// definition it has lifted into `components/schemas`.
+// `operationId`; its parameters are path, query and header parameters with a schema for the type they
+// are read as, but for the headers the specification has a description leave out; a typed handler's
+// body is the request body and its answers are the responses. A JSON Schema a body or an answer
+// carries, as a `json-body` `Json[T]` does, is the media type's schema, with every definition it has
+// lifted into `components/schemas`.
 //
 // The document is made the same way every time: paths in the order of their templates, the
 // operations of a path in the order the specification lists them, responses by status with the
@@ -20,7 +21,8 @@ import avin.net.http.{Handler, reasonPhrase, Response}
 import dev.avinlang.json.{Json, JsonSchema, RefType}
 
 import dev.turbineserver.turbine.{
-  Answer, Content, Endpoint, InPath, InQuery, InRest, Parameter, RequestBody, Router
+  Answer, Content, Endpoint, InHeader, InPath, InQuery, InRest, Parameter, Place, RequestBody,
+  Router
 }
 
 // The version of the OpenAPI Specification the document follows.
@@ -162,7 +164,7 @@ private operationJson(e: Endpoint, names: Naming) -> Json
     if not a.summary.isEmpty then members.addOne(("summary", Json.Str(a.summary)))
     if not a.description.isEmpty then members.addOne(("description", Json.Str(a.description)))
     if not a.name.isEmpty then members.addOne(("operationId", Json.Str(a.name)))
-  val parameters = e.parameters
+  val parameters = e.parameters.filter(p -> not leftOut(p))
   if parameters.length > 0 then members.addOne(
     ("parameters", Json.Arr(parameters.map(parameterJson)))
   )
@@ -172,10 +174,24 @@ private operationJson(e: Endpoint, names: Naming) -> Json
     if answers.length > 0 then members.addOne(("responses", responsesJson(answers, names)))
   Json.Obj(members.toVector)
 
+// The headers whose parameters OpenAPI 3.1 ignores (§4.8.12.1), since the media types of the request
+// body and the responses, and the security schemes, are what say them.
+private val ignoredHeaders: Vector[string] = ["accept", "content-type", "authorization"]
+
+private leftOut(p: Parameter) -> bool =
+  p.place == InHeader and ignoredHeaders.contains(p.name.toLower)
+
+// Where a parameter is, as the specification says it. A `*name` parameter is a `path` one.
+private placeName(place: Place) -> string = place match
+  InPath -> "path"
+  InRest -> "path"
+  InQuery -> "query"
+  InHeader -> "header"
+
 private parameterJson(p: Parameter) -> Json
   val members = Buffer[(string, Json)]()
   members.addOne(("name", Json.Str(p.name)))
-  members.addOne(("in", Json.Str(if p.place == InQuery then "query" else "path")))
+  members.addOne(("in", Json.Str(placeName(p.place))))
   if not p.description.isEmpty then members.addOne(("description", Json.Str(p.description)))
   members.addOne(("required", Json.Bool(p.required)))
   members.addOne(("schema", parameterSchema(p.types)))
