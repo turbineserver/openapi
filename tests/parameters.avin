@@ -118,7 +118,7 @@ builtInTypes() = assertEq(
 data TicketId(n: long)
 
 impl FromParam for TicketId
-  static parse(text: string) -> Option[TicketId] = text.toLongOption().map(n -> TicketId(n))
+  static parse(text: string) -> Option[TicketId] = text.toLongOption.map(n -> TicketId(n))
   static kind() -> string = "a ticket's number"
 
 impl ParamType for TicketId

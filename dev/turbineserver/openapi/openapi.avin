@@ -252,7 +252,7 @@ private responsesJson(answers: Vector[Answer], names: Naming) -> Json
     val members = Buffer[(string, Json)]()
     members.addOne(("description", Json.Str(status.map(reasonPhrase).getOrElse("The reply"))))
     if contents.length > 0 then members.addOne(("content", contentJson(contents, names)))
-    (status.map(s -> s.toString()).getOrElse("default"), Json.Obj(members.toVector))
+    (status.map(s -> s.toString).getOrElse("default"), Json.Obj(members.toVector))
   ))
 
 // The media types of `contents`, each once in the order first given, with the schema each carries:

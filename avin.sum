@@ -4,3 +4,6 @@ github.com/turbineserver/json-body v0.0.7 sha256:c04f9ca3c7678bb7cec54fbafaeda32
 github.com/turbineserver/json-body v0.0.8 sha256:bb3a8fd82b8f5bcc6b5a33706bbfc6d3b493630bad1d90f1cab2c4e8d10d94bf
 github.com/turbineserver/turbine v0.0.21 sha256:525ffe8a9bbd025f82ee6a1146a5999103cb75d903f9c8843aa6843d03daea6f
 github.com/turbineserver/turbine v0.0.22 sha256:57f38c5f09c5449c68549084da17b3d674c7c587b72e0a709fc7f8e9bc65233a
+github.com/turbineserver/turbine v0.0.24 sha256:50451b4dc3ff17534f02dffda2bfa444dbd540890402722056e1ad9d5805307b
+github.com/avin-lang/json v0.0.11 sha256:1270f59a6fa7ecb0cc48376deaf725fd07594f1e3097f3c48c7ed7df5304589e
+github.com/turbineserver/json-body v0.0.9 sha256:4961cb51ff1ddf21db68fc7a0e6b5b634db78bbcda0271a476ff6b697b7cbd02

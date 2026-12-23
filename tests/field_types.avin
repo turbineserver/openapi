@@ -1,0 +1,132 @@
+module tests
+
+// The schemas of body and reply fields whose types are not plain objects: whole numbers of each
+// width, strings of a format, and an `Option` of an `Option`.
+import avin.net.Url
+import avin.time.{Date, date, Instant}
+import avin.uuid.Uuid
+import dev.avinlang.json.{JsonDecoder, JsonEncoder}
+import dev.turbineserver.json_body.Json
+import dev.turbineserver.turbine.{get, post, router}
+
+data Numbers(small: int, wide: long, any: BigInt) derives JsonDecoder
+
+data Totals(small: int, wide: long, any: BigInt) derives JsonEncoder
+
+data Booking(day: Date, at: Instant, id: Uuid, link: Url) derives JsonDecoder
+
+data Receipt(day: Date, at: Instant, id: Uuid, link: Url) derives JsonEncoder
+
+data Patch(note: Option[Option[string]], day: Option[Option[Date]]) derives JsonDecoder
+
+data Patched(note: Option[Option[string]], day: Option[Option[Date]]) derives JsonEncoder
+
+// The document of a `POST` at `/items` reading `Read` and answering `Written`, whose two components
+// are `read` and `written`.
+private itemsDocument(read: string, readSchema: string, written: string, writtenSchema: string) -> string = s"""
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/items": {
+        "post": {
+          "requestBody": {
+            "content": {"application/json": {"schema": {"$$ref": "#/components/schemas/$read"}}},
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {"application/json": {"schema": {"$$ref": "#/components/schemas/$written"}}}
+            }
+          }
+        }
+      }
+    },
+    "components": {"schemas": {"$read": $readSchema, "$written": $writtenSchema}}
+  }"""
+
+private val numberProperties = """
+  "properties": {
+    "small": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+    "wide": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807},
+    "any": {"type": "integer"}
+  },
+  "required": ["small", "wide", "any"]"""
+
+@test("`int` and `long` fields are integers within their ranges, a `BigInt` any integer")
+integerFields() = assertDocument(
+  router
+    post("/items", (n: Json[Numbers]) -> Json(Totals(n.value.small, n.value.wide, n.value.any))),
+  itemsDocument(
+    "tests.Numbers",
+    "{\"type\": \"object\", " + numberProperties + "}",
+    "tests.Totals",
+    "{\"type\": \"object\", " + numberProperties + ", \"additionalProperties\": false}",
+  ),
+)
+
+private val formatProperties = """
+  "properties": {
+    "day": {"type": "string", "format": "date"},
+    "at": {"type": "string", "format": "date-time"},
+    "id": {"type": "string", "format": "uuid"},
+    "link": {"type": "string", "format": "iri"}
+  },
+  "required": ["day", "at", "id", "link"]"""
+
+@test("date, instant, UUID and URL fields are strings of their formats")
+formatFields() = assertDocument(
+  router
+    post(
+      "/items",
+      (b: Json[Booking]) -> Json(Receipt(b.value.day, b.value.at, b.value.id, b.value.link)),
+    ),
+  itemsDocument(
+    "tests.Booking",
+    "{\"type\": \"object\", " + formatProperties + "}",
+    "tests.Receipt",
+    "{\"type\": \"object\", " + formatProperties + ", \"additionalProperties\": false}",
+  ),
+)
+
+private val patchProperties = """
+  "properties": {
+    "note": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+    "day": {"anyOf": [{"type": "string", "format": "date"}, {"type": "null"}]}
+  }"""
+
+@test("an `Option` of an `Option` field is nullable once and not required, read or written")
+nestedOptionFields() = assertDocument(
+  router
+    post("/items", (p: Json[Patch]) -> Json(Patched(p.value.note, p.value.day))),
+  itemsDocument(
+    "tests.Patch",
+    "{\"type\": \"object\", " + patchProperties + "}",
+    "tests.Patched",
+    "{\"type\": \"object\", " + patchProperties + ", \"additionalProperties\": false}",
+  ),
+)
+
+@test("a reply that is a value of a format, not an object, has its schema in place")
+formatReply() = assertDocument(
+  router
+    get("/today", () -> Json(date(2026, 12, 23))),
+  """
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/today": {
+        "get": {
+          "responses": {
+            "200": {
+              "description": "OK",
+              "content": {"application/json": {"schema": {"type": "string", "format": "date"}}}
+            }
+          }
+        }
+      }
+    }
+  }""",
+)

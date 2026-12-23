@@ -9,10 +9,10 @@ the schemas of JSON bodies and replies from [json-body](https://github.com/turbi
 
 ```hocon
 dependencies {
-  turbine { git = "github.com/turbineserver/turbine", version = "0.0.22" }
-  openapi { git = "github.com/turbineserver/openapi", version = "0.0.4" }
-  json-body { git = "github.com/turbineserver/json-body", version = "0.0.8" }
-  json { git = "github.com/avin-lang/json", version = "0.0.10" }
+  turbine { git = "github.com/turbineserver/turbine", version = "0.0.24" }
+  openapi { git = "github.com/turbineserver/openapi", version = "0.0.5" }
+  json-body { git = "github.com/turbineserver/json-body", version = "0.0.9" }
+  json { git = "github.com/avin-lang/json", version = "0.0.11" }
 }
 ```
 
@@ -175,7 +175,7 @@ data MemberId(n: long)
 
 impl FromParam for MemberId
   static parse(text: string) -> Option[MemberId] =
-    text.toLongOption().filter(n -> n >= 1).map(n -> MemberId(n))
+    text.toLongOption.filter(n -> n >= 1).map(n -> MemberId(n))
   static kind() -> string = "a member's number"
 
 impl ParamType for MemberId
@@ -252,6 +252,11 @@ type's schema. Each definition of a schema becomes a component of `components/sc
 - A definition is a component under its name, `app.User`, with every character a component's name may
   not hold, such as the brackets of `app.Box[int]`, as `_`: `app.Box_int_`.
 - One type in several schemas is one component.
+- A field's schema is what the json package says of its type: an `int` and a `long` are an `integer`
+  with the type's `minimum` and `maximum`, a `BigInt` an `integer` with neither, and a `Date`, an
+  `Instant`, a `Uuid` or a `Url` a `string` of the format `date`, `date-time`, `uuid` or `iri`. An
+  `Option` is what it holds or `null`, and so is an `Option` of an `Option`, whose field is never
+  required.
 - A type a body reads and a reply writes is described twice, since a decoder's objects may hold keys no
   field has and an encoder's may not, so it is two components: `app.User-Input` for the one read and
   `app.User-Output` for the one written, each referring to its own side's.
@@ -295,5 +300,6 @@ Each has a `message`. Every problem is given, in that order.
 
 `avin test` runs `tests/document.avin` (whole documents of paths, parameters, texts, mounts, hosts and
 the served route), `tests/parameters.avin` (the schemas of parameters), `tests/schemas.avin` (bodies
-and replies with their schemas as components, and the problems) and `tests/readme.avin` (this file's examples). Every document a test makes is also checked
+and replies with their schemas as components, and the problems), `tests/field_types.avin` (the
+schemas of numbers, formats and nested `Option`s) and `tests/readme.avin` (this file's examples). Every document a test makes is also checked
 against the rules of OpenAPI 3.1 the add-on relies on.
