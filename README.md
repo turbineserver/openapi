@@ -1,0 +1,192 @@
+# openapi
+
+The [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.1) document of a
+[turbine](https://github.com/turbineserver/turbine) router's routes, made from what they say of
+themselves to `Router.endpoints()`, and a route serving it. Nothing is written twice: the paths and
+parameters come from the routes' patterns and handlers' types, the texts from each route's `about`, and
+the schemas of JSON bodies and replies from [json-body](https://github.com/turbineserver/json-body)'s
+`Json[T]`.
+
+```hocon
+dependencies {
+  turbine { git = "github.com/turbineserver/turbine", version = "0.0.19" }
+  openapi { git = "github.com/turbineserver/openapi", version = "0.0.1" }
+  json-body { git = "github.com/turbineserver/json-body", version = "0.0.7" }
+  json { git = "github.com/avin-lang/json", version = "0.0.10" }
+}
+```
+
+## Using it
+
+```avin
+import dev.avinlang.json.{JsonDecoder, JsonEncoder}
+import dev.turbineserver.json_body.Json
+import dev.turbineserver.openapi
+import dev.turbineserver.openapi.Info
+import dev.turbineserver.turbine.{About, get, post, router}
+
+data NewUser(name: string, email: string) derives JsonDecoder
+
+data User(id: long, name: string) derives JsonEncoder
+
+val api = router
+  post("/users", (u: Json[NewUser]) -> Json(User(1, u.value.name), status = 201), about = "Sign up")
+  get(
+    "/users/:id",
+    (id: long) -> if id == 1 then Some(Json(User(id, "Ada"))) else None,
+    about = About("One user", tags = ["users"], name = "findUser", parameters = {"id": "Their number"}),
+  )
+
+val doc = openapi.document(api, Info("Users", "1.0.0"))
+```
+
+`document` answers a `Result`: the document as a JSON value of the json package, or every problem
+that keeps the routes from having one. Its paths are:
+
+```json
+{
+  "/users": {
+    "post": {
+      "summary": "Sign up",
+      "requestBody": {
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/app.NewUser"}}},
+        "required": true
+      },
+      "responses": {
+        "default": {
+          "description": "The reply",
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/app.User"}}}
+        }
+      }
+    }
+  },
+  "/users/{id}": {
+    "get": {
+      "tags": ["users"],
+      "summary": "One user",
+      "operationId": "findUser",
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "description": "Their number",
+          "required": true,
+          "schema": {"type": "integer", "format": "int64"}
+        }
+      ],
+      "responses": {
+        "404": {"description": "Not Found"},
+        "default": {
+          "description": "The reply",
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/app.User"}}}
+        }
+      }
+    }
+  }
+}
+```
+
+and `components/schemas` has `app.NewUser` and `app.User`, the JSON Schemas of what the decoder reads
+and the encoder writes, for a program whose module is `app`.
+
+**Serving it.** `served` is the router with a `GET` route answering its document, as compact JSON of the
+type `application/json`; the route is not in the document it serves. `at` is `/openapi.json` unless
+given:
+
+```avin
+val app = openapi.served(api, Info("Users", "1.0.0"), at = "/openapi.json")
+```
+
+`handler(document)` is the route's handler alone, for a document made once and served where the
+program chooses.
+
+**Info and servers.** `Info(title, version, description)` is the document's `info`, the version being the
+API's own; `document` and `served` take `servers`, each a `Server(url, description)`:
+
+```avin
+import dev.turbineserver.openapi.Server
+
+val described = openapi.document(
+  api,
+  Info("Users", "1.0.0", description = "Everyone who signed up"),
+  servers = [Server("https://api.example.com", "Production")],
+)
+```
+
+## What the document says
+
+| A route's | Is |
+| --- | --- |
+| pattern | its path, each `:name` and `*name` segment as `{name}`, mount prefixes included |
+| method | the operation of its path; a method OpenAPI 3.1 has no operation for (any but `GET`, `PUT`, `POST`, `DELETE`, `OPTIONS`, `HEAD`, `PATCH`, `TRACE`) is left out |
+| `About` | the operation's `summary`, `description`, `tags` and `operationId`, each left out where empty |
+| parameters | `path` parameters, always required, then `query` parameters, required where the type has no default and is no `Option`, each with its description |
+| body | the `requestBody`, required, with a media type for each `Content` it reads, or `*/*` where it says none, such as a streamed body |
+| answers | the `responses`, by status in order: a `string`'s `200`, a `unit`'s `204`, an `Option`'s `404` |
+
+**Parameter schemas.** A parameter read as an `int` or a `long` is an `integer` of the format `int32` or
+`int64`, a `real` a `number` (`double`), a `bool` a `boolean` and a `Uuid` a `string` (`uuid`). Any
+other type, and a parameter nothing says the type of, as a raw handler's, is a `string`: a parameter is
+text, and turbine says only the name of a type of the program's own. A parameter read as several
+types is all of their schemas (`allOf`). A `*name` parameter's value may hold `/`, which an OpenAPI path
+parameter does not; the document says what turbine knows, and a reader takes `{name}` as the rest of
+the path.
+
+**Responses.** An answer whose status its type does not decide, as a `Json[T]` reply's, which is its
+value's, is the `default` response, after the numbered ones. Each is described by its status's reason
+phrase, `default` by "The reply". Answers of one status are one response, and contents of one type in
+it one media type, of any of their schemas (`anyOf`) where they carry different ones. A raw `Handler`
+says nothing of what it answers, and its operation has no `responses`, which OpenAPI 3.1 allows.
+
+**Schemas.** A `Content` carrying the json package's `JsonSchema`, as json-body's do, is its media
+type's schema. Each definition of a schema becomes a component of `components/schemas`, and every
+`$ref` to it refers to the component:
+
+- A definition is a component under its name, `app.User`, with every character a component's name may
+  not hold, such as the brackets of `app.Box[int]`, as `_`: `app.Box_int_`.
+- One type in several schemas is one component.
+- A type a body reads and a reply writes is described twice, since a decoder's objects may hold keys no
+  field has and an encoder's may not, so it is two components: `app.User-Input` for the one read and
+  `app.User-Output` for the one written, each referring to its own side's.
+- Two different schemas that would be one component, such as two hand-written schemas of one name, are
+  a `SchemaClash` naming it.
+
+The document is the same every time for the same routes: paths in the order of their templates, the
+operations of a path in the order OpenAPI lists them, components in the order of their names.
+
+## Hosts
+
+A router with `host` subtrees answers different routes for different hosts. `document` describes one
+site: the routes outside every `host` unless `host` is given, and otherwise the routes of the host
+pattern it names, compared as turbine compares a host, without regard to case or a trailing `.`:
+
+```avin
+import dev.turbineserver.turbine.host
+
+val sites = router
+  get("/", () -> "home")
+  host("api.example.com", api)
+
+val apiDoc = openapi.document(sites, Info("Users", "1.0.0"), host = Some("api.example.com"))
+```
+
+`served` serves the document of the routes outside every `host`.
+
+## Problems
+
+A router has no document where:
+
+| Problem | Is |
+| --- | --- |
+| `SchemaClash(name)` | two different schemas would be the component `name` |
+| `TemplateClash(first, second)` | two paths differ only in their parameters' names, `/users/{id}` and `/users/{name}`, which OpenAPI takes to be one path |
+| `DuplicateOperationId(name)` | two routes' `About`s give the same `name`, which OpenAPI requires to be unique |
+
+Each has a `message`. Every problem is given, in that order.
+
+## Tests
+
+`avin test` runs `tests/document.avin` (whole documents of paths, parameters, texts, mounts, hosts and
+the served route), `tests/schemas.avin` (bodies and replies with their schemas as components, and the
+problems) and `tests/readme.avin` (this file's examples). Every document a test makes is also checked
+against the rules of OpenAPI 3.1 the add-on relies on.

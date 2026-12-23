@@ -1,0 +1,327 @@
+module dev.turbineserver.openapi
+
+// An OpenAPI 3.1 document of a turbine router's routes, made from what `Router.endpoints()` says of
+// them, and a handler serving it:
+//
+//   val doc = openapi.document(api, Info("Users", "1.0.0"))
+//   val served = openapi.served(api, Info("Users", "1.0.0"))   // `api` with `GET /openapi.json`
+//
+// Each route is an operation of its path: its `About` gives the summary, description, tags and
+// `operationId`; its parameters are path and query parameters with a schema for the type they are read
+// as; a typed handler's body is the request body and its answers are the responses. A JSON Schema a
+// body or an answer carries, as a `json-body` `Json[T]` does, is the media type's schema, with every
+// definition it has lifted into `components/schemas`.
+//
+// The document is made the same way every time: paths in the order of their templates, the
+// operations of a path in the order the specification lists them, responses by status with the
+// default last, components in the order of their names, and everything else as the router says it.
+
+import avin.net.http.{Handler, reasonPhrase, Response}
+import dev.avinlang.json.{Json, JsonSchema, RefType}
+
+import dev.turbineserver.turbine.{
+  Answer, Content, Endpoint, InPath, InQuery, InRest, Parameter, RequestBody, Router
+}
+
+// The version of the OpenAPI Specification the document follows.
+val openapiVersion = "3.1.1"
+
+// The document's `info`: the API's title, the version of the API (not of the specification), and a
+// description where one is given.
+data Info(title: string, version: string, description: string = "")
+
+// A server the API is served from: its URL, and a description where one is given.
+data Server(url: string, description: string = "")
+
+// Why a router has no document.
+data OpenApiError
+  // Two different schemas would be the component `name`: a hand-written schema that differs from
+  // another of the same definition name, or two definition names that become the same component name.
+  SchemaClash(name: string)
+  // Two path templates differ only in the names of their parameters, which the specification takes
+  // to be the same path: `/users/{id}` and `/users/{name}`.
+  TemplateClash(first: string, second: string)
+  // The name `name`, the `operationId` of an operation, is given to more than one route.
+  DuplicateOperationId(name: string)
+
+impl OpenApiError
+  // What is wrong, in a sentence without a full stop.
+  message -> string = self match
+    SchemaClash(name) -> s"two different schemas are the component `$name`"
+    TemplateClash(first, second) ->
+      s"the paths `$first` and `$second` differ only in their parameters' names"
+    DuplicateOperationId(name) -> s"the operation name `$name` is given to more than one route"
+
+// The OpenAPI 3.1 document of `r`'s routes that answer for `host`, as `Router.host` places them: the
+// routes outside every `host` where it is `None`, and otherwise those of the host pattern it names,
+// compared as turbine compares one. `servers` are the document's servers, none where not given. A route
+// whose method the specification has no operation for, which is every method but `GET`, `PUT`,
+// `POST`, `DELETE`, `OPTIONS`, `HEAD`, `PATCH` and `TRACE`, is left out. Every problem the routes
+// have is given back instead of a document.
+document(
+    r: Router,
+    info: Info,
+    servers: Vector[Server] = Vector.empty[Server](),
+    host: Option[string] = None,
+) -> Result[Json, Vector[OpenApiError]]
+  val site = host.map(h -> h.toLower.stripSuffix("."))
+  val routes = r.endpoints().filter(e -> e.host == site and methodKey(e.method).isDefined)
+  val names = naming(routes.flatMap(schemasOf).flatMap(metIn).distinct)
+  val problems = Buffer[OpenApiError]()
+  for p in names.problems do problems.addOne(p)
+  for p in templateClashes(routes) do problems.addOne(p)
+  for p in duplicateNames(routes) do problems.addOne(p)
+  if problems.length > 0 then return Err(problems.toVector.distinct)
+  val members = Buffer[(string, Json)]()
+  members.addOne(("openapi", Json.Str(openapiVersion)))
+  members.addOne(("info", infoJson(info)))
+  if servers.length > 0 then members.addOne(("servers", Json.Arr(servers.map(serverJson))))
+  members.addOne(("paths", pathsJson(routes, names)))
+  if names.components.length > 0
+    members.addOne(("components", Json.obj(("schemas", Json.Obj(names.components)))))
+  Ok(Json.Obj(members.toVector))
+
+// A handler answering `document` as compact JSON of the type `application/json`, with the status
+// `200`. The text is written once, when the handler is made.
+handler(document: Json) -> Handler
+  val text = document.render
+  _ -> Response.json(200, text)
+
+// `r` with a `GET` route at `at` answering the document of `r`'s routes outside every `host`, as
+// `document` makes it; the route serving it is not in it. The problems `document` finds are given
+// back instead.
+served(
+    r: Router,
+    info: Info,
+    at: string = "/openapi.json",
+    servers: Vector[Server] = Vector.empty[Server](),
+) -> Result[
+  Router,
+  Vector[OpenApiError],
+] = document(r, info, servers).map(d -> r.get(at, handler(d)))
+
+private infoJson(info: Info) -> Json
+  val members = Buffer[(string, Json)]()
+  members.addOne(("title", Json.Str(info.title)))
+  if not info.description.isEmpty then members.addOne(("description", Json.Str(info.description)))
+  members.addOne(("version", Json.Str(info.version)))
+  Json.Obj(members.toVector)
+
+private serverJson(s: Server) -> Json
+  val members = Buffer[(string, Json)]()
+  members.addOne(("url", Json.Str(s.url)))
+  if not s.description.isEmpty then members.addOne(("description", Json.Str(s.description)))
+  Json.Obj(members.toVector)
+
+// The methods an operation may be, in the order the specification lists a path's fields.
+private val methods: Vector[string] = [
+  "GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE"
+]
+
+// The field of a path that the operation of `method` is, `None` for a method it has none for.
+private methodKey(method: string) -> Option[string] =
+  if methods.contains(method) then Some(method.toLower) else None
+
+// The path template of a turbine pattern: each `:name` and `*name` segment as `{name}`.
+private template(pattern: string) -> string = pattern.split("/").map(s ->
+  if s.startsWith(":") or s.startsWith("*") then "{" + s.drop(1) + "}" else s
+).mkString("/")
+
+// The template with its parameters' names left out, `/users/{}`: two templates the specification
+// takes to be one path have the same shape.
+private shapeOf(t: string) -> string = t.split("/").map(s ->
+  if s.startsWith("{") then "{}" else s
+).mkString("/")
+
+private templateClashes(routes: Vector[Endpoint]) -> Vector[OpenApiError]
+  val templates = routes.map(e -> template(e.pattern)).distinct.sorted
+  val out = Buffer[OpenApiError]()
+  for t in templates
+    val first = templates.find(u -> shapeOf(u) == shapeOf(t)).get
+    if first != t then out.addOne(TemplateClash(first, t))
+  out.toVector
+
+private duplicateNames(routes: Vector[Endpoint]) -> Vector[OpenApiError]
+  val named = routes.map(e -> e.about.map(a -> a.name).getOrElse("")).filter(n -> not n.isEmpty)
+  named.distinct.filter(n -> named.count(m -> m == n) > 1).sorted.map(n -> DuplicateOperationId(n))
+
+private pathsJson(routes: Vector[Endpoint], names: Naming) -> Json
+  val templates = routes.map(e -> template(e.pattern)).distinct.sorted
+  Json.Obj(templates.map(t ->
+    val here = routes.filter(e -> template(e.pattern) == t)
+    val operations = methods.flatMap(m ->
+      here.find(e -> e.method == m).map(e -> (m.toLower, operationJson(e, names))).toVector
+    )
+    (t, Json.Obj(operations))
+  ))
+
+private operationJson(e: Endpoint, names: Naming) -> Json
+  val members = Buffer[(string, Json)]()
+  if e.about is Some(a)
+    if a.tags.length > 0 then members.addOne(("tags", Json.Arr(a.tags.map(t -> Json.Str(t)))))
+    if not a.summary.isEmpty then members.addOne(("summary", Json.Str(a.summary)))
+    if not a.description.isEmpty then members.addOne(("description", Json.Str(a.description)))
+    if not a.name.isEmpty then members.addOne(("operationId", Json.Str(a.name)))
+  val parameters = e.parameters
+  if parameters.length > 0 then members.addOne(
+    ("parameters", Json.Arr(parameters.map(parameterJson)))
+  )
+  if e.signature is Some(s)
+    if s.body is Some(b) then members.addOne(("requestBody", bodyJson(b, names)))
+    val answers = s.answers
+    if answers.length > 0 then members.addOne(("responses", responsesJson(answers, names)))
+  Json.Obj(members.toVector)
+
+private parameterJson(p: Parameter) -> Json
+  val members = Buffer[(string, Json)]()
+  members.addOne(("name", Json.Str(p.name)))
+  members.addOne(("in", Json.Str(if p.place == InQuery then "query" else "path")))
+  if not p.description.isEmpty then members.addOne(("description", Json.Str(p.description)))
+  members.addOne(("required", Json.Bool(p.required)))
+  members.addOne(("schema", parameterSchema(p.types)))
+  Json.Obj(members.toVector)
+
+private val stringSchema: Json = Json.obj(("type", Json.Str("string")))
+
+// The schema of a parameter read as each of `types`: the one type's, all of them where it is read as
+// several, and a string's where nothing says, since a parameter is text.
+private parameterSchema(types: Vector[FieldType]) -> Json
+  val each = types.map(typeSchema).distinct
+  if each.isEmpty then stringSchema else if each.length == 1 then each(0) else Json.obj(
+    ("allOf", Json.Arr(each))
+  )
+
+// The schema of a parameter's type: a number of an `int`'s or a `long`'s size, a `real`, a `bool`, a
+// `Uuid`, and a string for any other type, whose text turbine cannot see into.
+private typeSchema(t: FieldType) -> Json =
+  if t.moduleName == "" and t.name == "int" then formatted("integer", "int32")
+  else if t.moduleName == "" and t.name == "long" then formatted("integer", "int64")
+  else if t.moduleName == "" and t.name == "real" then formatted("number", "double")
+  else if t.moduleName == "" and t.name == "bool" then Json.obj(("type", Json.Str("boolean")))
+  else if t.moduleName == "avin.uuid" and t.name == "Uuid" then formatted("string", "uuid")
+  else stringSchema
+
+private formatted(kind: string, format: string) -> Json =
+  Json.obj(("type", Json.Str(kind)), ("format", Json.Str(format)))
+
+// A request body: the contents it says it may be, or any content where it says none. A handler that
+// reads the body is not called without one, so it is required.
+private bodyJson(b: RequestBody, names: Naming) -> Json
+  val content =
+    if b.contents.isEmpty then Json.obj(("*/*", Json.obj())) else contentJson(b.contents, names)
+  Json.obj(("content", content), ("required", Json.Bool(true)))
+
+// The responses, by status in order, and the answers whose status the type does not decide as the
+// `default` response, last. Each is described by its status's reason phrase.
+private responsesJson(answers: Vector[Answer], names: Naming) -> Json
+  val statuses = answers.flatMap(a -> a.status.toVector).distinct.sorted.map(s -> Some(s))
+  val all = if answers.exists(a -> a.status.isEmpty) then statuses :+ None else statuses
+  Json.Obj(all.map(status ->
+    val contents = answers.filter(a -> a.status == status).flatMap(a -> a.content.toVector)
+    val members = Buffer[(string, Json)]()
+    members.addOne(("description", Json.Str(status.map(reasonPhrase).getOrElse("The reply"))))
+    if contents.length > 0 then members.addOne(("content", contentJson(contents, names)))
+    (status.map(s -> s.toString()).getOrElse("default"), Json.Obj(members.toVector))
+  ))
+
+// The media types of `contents`, each once in the order first given, with the schema each carries:
+// any of them where several of one type carry different ones, and none where none carries one.
+private contentJson(contents: Vector[Content], names: Naming) -> Json =
+  Json.Obj(contents.map(c -> c.contentType).distinct.map(t ->
+    val schemas = contents.filter(c -> c.contentType == t).flatMap(c ->
+      c.value[JsonSchema]().toVector
+    ).map(s -> names.inline(s)).distinct
+    val media =
+      if schemas.isEmpty then Json.obj()
+      else if schemas.length == 1 then Json.obj(("schema", schemas(0)))
+      else Json.obj(("schema", Json.obj(("anyOf", Json.Arr(schemas)))))
+    (t, media)
+  ))
+
+// Every JSON Schema the endpoint's body and answers carry.
+private schemasOf(e: Endpoint) -> Vector[JsonSchema] = e.signature match
+  Some(s) ->
+    val bodies = s.body.map(b -> b.contents).getOrElse(Vector.empty[Content]())
+    val answered = s.answers.flatMap(a -> a.content.toVector)
+    (bodies ++ answered).flatMap(c -> c.value[JsonSchema]().toVector)
+  None -> Vector.empty[JsonSchema]()
+
+// A definition a schema has: its name, whether it is of a schema of what is written (`closed`) or of
+// what is read, and its JSON Schema, referring to other definitions as `#/$defs/<name>`.
+private data Met(name: string, closed: bool, body: Json)
+
+// The definitions `s` has.
+private metIn(s: JsonSchema) -> Vector[Met] =
+  s.toJson().get("$defs").flatMap(d -> d.asMembers).getOrElse(Vector.empty[(string, Json)]()).map(m ->
+    Met(m.0, s.closed, m.1)
+  )
+
+// The `$ref` of the definition `name` in a JSON Schema the json package writes.
+private defRef(name: string) -> string = RefType(name).toJson()("$ref").asString.get
+
+// `j` with every `$ref` that `refs` has replaced by the one it maps it to.
+private rewritten(j: Json, refs: Map[string, string]) -> Json =
+  if j.asMembers is Some(members) then Json.Obj(members.map(m ->
+    val (key, value) = m
+    val ref = if key == "$ref" then value.asString.flatMap(s -> refs.get(s)) else None
+    (key, ref.map(r -> Json.Str(r)).getOrElse(rewritten(value, refs)))
+  ))
+  else if j.asVector is Some(items) then Json.Arr(items.map(i -> rewritten(i, refs)))
+  else j
+
+// A definition's name as a component's: every character but an ASCII letter or digit, `.`, `-` and
+// `_` replaced by `_`, as the specification allows a component's name no others.
+private componentName(name: string) -> string = name.map(c ->
+  if int(c) < 128 and c.isLetterOrDigit or c == '.' or c == '-' or c == '_' then c else '_'
+)
+
+// The definitions of every schema in the document as components, and where each is.
+//
+// A definition is one component, under its name, where it reads the same in every schema that has it.
+// A type a body reads and an answer writes is described twice, since the reader skips members no field
+// has and the writer writes none, so where its two readings differ it is two components,
+// `<name>-Input` for the one read and `<name>-Output` for the one written. Two readings that are the
+// same refer to no definition, since every definition that refers to another is an object, whose two
+// readings differ.
+private class Naming(
+    private val reading: Map[string, string],
+    private val writing: Map[string, string],
+    val components: Vector[(string, Json)],
+    val problems: Vector[OpenApiError],
+)
+
+impl Naming
+  // The schema `s` as a media type's: its root, referring to components in place of its definitions.
+  inline(s: JsonSchema) -> Json
+    val members = s.toJson().asMembers.get.filter(m -> m.0 != "$schema" and m.0 != "$defs")
+    rewritten(Json.Obj(members), if s.closed then writing else reading)
+
+private naming(met: Vector[Met]) -> Naming
+  val problems = Buffer[OpenApiError]()
+  val names = met.map(m -> m.name).distinct.sorted
+  val chosen = Buffer[Met]()
+  for name in names
+    for closed in [false, true]
+      val bodies = met.filter(m -> m.name == name and m.closed == closed)
+      if bodies.length > 1 then problems.addOne(SchemaClash(name))
+      if bodies.length > 0 then chosen.addOne(bodies(0))
+  val split = names.filter(
+    n -> chosen.filter(m -> m.name == n).map(m -> m.body).distinct.length == 2
+  )
+  val keyOf = (m: Met) ->
+    val suffix = if not split.contains(m.name) then "" else if m.closed then "-Output" else "-Input"
+    componentName(m.name) + suffix
+  var reading = Map.empty[string, string]()
+  var writing = Map.empty[string, string]()
+  for m in chosen
+    val target = "#/components/schemas/" + keyOf(m)
+    if m.closed then writing = writing.updated(defRef(m.name), target)
+    else reading = reading.updated(defRef(m.name), target)
+  val rendered = chosen.toVector.map(m ->
+    (keyOf(m), rewritten(m.body, if m.closed then writing else reading))
+  ).distinct
+  val keys = rendered.map(c -> c.0).distinct.sorted
+  for k in keys
+    if rendered.count(c -> c.0 == k) > 1 then problems.addOne(SchemaClash(k))
+  val components = keys.map(k -> rendered.find(c -> c.0 == k).get)
+  Naming(reading, writing, components, problems.toVector)

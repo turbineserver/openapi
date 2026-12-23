@@ -1,0 +1,127 @@
+module tests
+
+// What the tests share: a compiled router, JSON read from text, a router's document, a check that a
+// document keeps the rules of OpenAPI 3.1 the add-on relies on, and a check of a whole document.
+import dev.avinlang.json
+import dev.avinlang.json.{Json, JsonDecoder, JsonEncoder}
+import dev.turbineserver.openapi
+import dev.turbineserver.openapi.{Info, OpenApiError, Server}
+import dev.turbineserver.turbine.{Router, RouteTable}
+
+data NewUser(name: string, email: string) derives JsonDecoder
+
+data User(id: long, name: string) derives JsonEncoder, JsonDecoder
+
+// A type that holds itself.
+data Tree(name: string, children: Vector[Tree]) derives JsonEncoder, JsonDecoder
+
+// A generic type, whose definitions are named with their type arguments.
+data Box[T](value: T) derives JsonEncoder
+
+val info = Info("Test", "1.0.0")
+
+// The table `r` compiles to, trapping where it does not compile.
+compiled(r: Router) -> RouteTable = r.compile() match
+  Ok(table) -> table
+  Err(problems) -> fail(s"the router does not compile: ${problems.mkString("; ")}")
+
+// `text` as a JSON value, trapping where it is not JSON.
+parsed(text: string) -> Json = json.parse(text) match
+  Ok(value) -> value
+  Err(e) -> fail(s"not JSON: $e in $text")
+
+// The document of `r`, trapping where it has none.
+documentOf(
+    r: Router,
+    servers: Vector[Server] = Vector.empty[Server](),
+    host: Option[string] = None,
+) -> Json = openapi.document(r, info, servers, host) match
+  Ok(d) -> d
+  Err(problems) -> fail(s"no document: ${problems.map(p -> p.message).mkString("; ")}")
+
+// Checks that the document of `r` keeps the rules and is exactly `expected`.
+assertDocument(
+    r: Router,
+    expected: string,
+    servers: Vector[Server] = Vector.empty[Server](),
+    host: Option[string] = None,
+)
+  val d = documentOf(r, servers, host)
+  assertEq(problemsOf(d), Vector.empty[string]())
+  assertEq(d.pretty(), parsed(expected).pretty())
+
+// Checks that `r` has no document, for exactly `expected`.
+assertProblems(r: Router, expected: Vector[OpenApiError]) = openapi.document(r, info) match
+  Ok(d) -> fail(s"a document: ${d.render}")
+  Err(problems) -> assertEq(problems, expected)
+
+private val operationKeys = ["get", "put", "post", "delete", "options", "head", "patch", "trace"]
+
+// What breaks a rule of OpenAPI 3.1 in `d` that the add-on relies on, one line each: the version and
+// the info's title and version are there; every path begins with `/`; each operation is of a method
+// the specification has; each parameter has a name, a place of `path` or `query` and a schema; a path
+// parameter is required and is in its template, and each of a template's parameters is a path
+// parameter of each of its operations; a request body has content; each response has a description;
+// each component's name is one the specification allows; and every `$ref` names a component.
+problemsOf(d: Json) -> Vector[string]
+  val out = Buffer[string]()
+  if not d.get("openapi").flatMap(v -> v.asString).exists(v -> v.startsWith("3.1."))
+    out.addOne("no 3.1 version")
+  val described = d.get("info").getOrElse(Json.Null)
+  for k in ["title", "version"]
+    if described.get(k).flatMap(v -> v.asString).isEmpty then out.addOne(s"no info $k")
+  val components = d.get("components").flatMap(c -> c.get("schemas")).map(s -> s.keys).getOrElse(
+    Vector.empty[string]()
+  )
+  for c in components
+    if not c.chars.forall(
+      ch -> int(ch) < 128 and ch.isLetterOrDigit or ch == '.' or ch == '-' or ch == '_'
+    )
+      out.addOne(s"component name $c")
+  for ref in refsIn(d)
+    if not (ref.startsWith("#/components/schemas/") and components.contains(ref.drop(21)))
+      out.addOne(s"dangling $ref")
+  for (path, item) in d("paths").asMembers.get
+    if not path.startsWith("/") then out.addOne(s"path $path")
+    val placeholders = path.split("/").filter(s -> s.startsWith("{")).map(
+      s -> s.drop(1).dropRight(1)
+    )
+    for (method, op) in item.asMembers.get
+      if not operationKeys.contains(method) then out.addOne(s"method $method")
+      val parameters = op.get("parameters").flatMap(p -> p.asVector).getOrElse(Vector.empty[Json]())
+      for p in parameters
+        val name = p.get("name").flatMap(v -> v.asString).getOrElse("")
+        val place = p.get("in").flatMap(v -> v.asString).getOrElse("")
+        if name.isEmpty then out.addOne(s"$method $path: a parameter without a name")
+        if place != "path" and place != "query" then out.addOne(s"$method $path $name: in $place")
+        if not p.has("schema") then out.addOne(s"$method $path $name: no schema")
+        if place == "path" and not (p.get("required") == Some(Json.Bool(true))) then out.addOne(
+          s"$method $path $name: not required"
+        )
+        if place == "path" and not placeholders.contains(name) then out.addOne(
+          s"$method $path $name: not in the template"
+        )
+      for name in placeholders
+        if not parameters.exists(
+          p -> p.get("name") == Some(Json.Str(name)) and p.get("in") == Some(Json.Str("path"))
+        )
+          out.addOne(s"$method $path: no parameter $name")
+      if op.get("requestBody") is Some(b)
+        if b.get("content").map(c -> c.size).getOrElse(0) == 0 then out.addOne(
+          s"$method $path: no content"
+        )
+      for (status, response) in op.get("responses").flatMap(r -> r.asMembers).getOrElse(
+        Vector.empty[(string, Json)]()
+      )
+        if response.get("description").flatMap(v -> v.asString).isEmpty then out.addOne(
+          s"$method $path $status: no description"
+        )
+  out.toVector
+
+// Every `$ref` in `j`.
+refsIn(j: Json) -> Vector[string] =
+  if j.asMembers is Some(members) then members.flatMap(m ->
+    if m.0 == "$ref" then m.1.asString.toVector else refsIn(m.1)
+  )
+  else if j.asVector is Some(items) then items.flatMap(refsIn)
+  else Vector.empty[string]()

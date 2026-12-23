@@ -1,0 +1,123 @@
+module tests
+
+// The README's examples, answered as the README says. Its types are the tests' `NewUser` and `User`,
+// of the module `tests` where the README's are of `app`.
+import dev.avinlang.json.Json
+import dev.turbineserver.json_body
+import dev.turbineserver.openapi
+import dev.turbineserver.openapi.{Info, Server}
+import dev.turbineserver.turbine.{About, get, host, post, router}
+import dev.turbineserver.turbine.testing.TestClient
+
+val readmeApi = router
+  post(
+    "/users",
+    (u: json_body.Json[NewUser]) -> json_body.Json(User(1, u.value.name), status = 201),
+    about = "Sign up",
+  )
+  get(
+    "/users/:id",
+    (id: long) -> if id == 1 then Some(json_body.Json(User(id, "Ada"))) else None,
+    about = About(
+      "One user",
+      tags = ["users"],
+      name = "findUser",
+      parameters = {"id": "Their number"},
+    ),
+  )
+
+// The document `d` is, trapping where there is none.
+private made(d: Result[Json, Vector[openapi.OpenApiError]]) -> Json = d match
+  Ok(v) -> v
+  Err(problems) -> fail(s"no document: $problems")
+
+@test("README: the paths of the document")
+readmePaths()
+  val doc = made(openapi.document(readmeApi, Info("Users", "1.0.0")))
+  assertEq(problemsOf(doc), Vector.empty[string]())
+  assertEq(
+    doc("paths").pretty(),
+    parsed(
+      """
+      {
+        "/users": {
+          "post": {
+            "summary": "Sign up",
+            "requestBody": {
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/tests.NewUser"}}},
+              "required": true
+            },
+            "responses": {
+              "default": {
+                "description": "The reply",
+                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/tests.User"}}}
+              }
+            }
+          }
+        },
+        "/users/{id}": {
+          "get": {
+            "tags": ["users"],
+            "summary": "One user",
+            "operationId": "findUser",
+            "parameters": [
+              {
+                "name": "id",
+                "in": "path",
+                "description": "Their number",
+                "required": true,
+                "schema": {"type": "integer", "format": "int64"}
+              }
+            ],
+            "responses": {
+              "404": {"description": "Not Found"},
+              "default": {
+                "description": "The reply",
+                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/tests.User"}}}
+              }
+            }
+          }
+        }
+      }"""
+    ).pretty(),
+  )
+  assertEq(doc("components")("schemas").keys, ["tests.NewUser", "tests.User"])
+
+@test("README: the served document")
+readmeServed()
+  val answered = made(openapi.served(readmeApi, Info("Users", "1.0.0"), at = "/openapi.json").map(r ->
+    val response = TestClient(compiled(r)).get("/openapi.json")
+    assertEq(response.header("Content-Type"), Some("application/json"))
+    parsed(response.text)
+  ))
+  assertEq(answered, made(openapi.document(readmeApi, Info("Users", "1.0.0"))))
+
+@test("README: info and servers")
+readmeInfo()
+  val described = made(
+    openapi.document(
+      readmeApi,
+      Info("Users", "1.0.0", description = "Everyone who signed up"),
+      servers = [Server("https://api.example.com", "Production")],
+    )
+  )
+  assertEq(
+    described("info").render,
+    "{\"title\":\"Users\",\"description\":\"Everyone who signed up\",\"version\":\"1.0.0\"}",
+  )
+  assertEq(
+    described("servers").render,
+    "[{\"url\":\"https://api.example.com\",\"description\":\"Production\"}]",
+  )
+
+val readmeSites = router
+  get("/", () -> "home")
+  host("api.example.com", readmeApi)
+
+@test("README: the document of one host")
+readmeHost()
+  val apiDoc = made(
+    openapi.document(readmeSites, Info("Users", "1.0.0"), host = Some("api.example.com"))
+  )
+  assertEq(apiDoc("paths").keys, ["/users", "/users/{id}"])
+  assertEq(made(openapi.document(readmeSites, Info("Users", "1.0.0")))("paths").keys, ["/"])

@@ -1,0 +1,332 @@
+module tests
+
+// Whole documents: the info and servers, paths and their parameters, the texts an `About` gives,
+// mounted and host-scoped routers, request bodies and responses, and the routes left out.
+import avin.net.http.{Handler, Response, ServerRequest}
+import dev.turbineserver.openapi
+import dev.turbineserver.openapi.{Info, Server}
+
+import dev.turbineserver.turbine.{
+  About, BodyStream, delete, Describe, get, host, mount, PathRest, post, put, Query, route, router
+}
+
+import dev.turbineserver.turbine.testing.TestClient
+
+@test("an empty router is a document with no paths")
+emptyRouter() = assertDocument(
+  router(),
+  """
+  {"openapi":"3.1.1","info":{"title":"Test","version":"1.0.0"},"paths":{}}"""
+)
+
+@test("the info's description and the servers, each with or without a description")
+infoAndServers()
+  val d = openapi.document(
+    router(),
+    Info("Users", "2.1.0", description = "Everyone who signed up"),
+    [Server("https://api.example.com", "Production"), Server("http://localhost:8080")],
+  )
+  assertEq(
+    d.map(v -> v.pretty()),
+    Ok(
+      parsed(
+        """
+        {
+          "openapi": "3.1.1",
+          "info": {"title": "Users", "description": "Everyone who signed up", "version": "2.1.0"},
+          "servers": [
+            {"url": "https://api.example.com", "description": "Production"},
+            {"url": "http://localhost:8080"}
+          ],
+          "paths": {}
+        }"""
+      ).pretty()
+    ),
+  )
+
+@test("a path parameter is a required `{name}` of the template, with its type's schema")
+pathParameters() = assertDocument(
+  router
+    get("/users/:id/posts/:n", (id: long, n: int) -> s"$id $n"),
+  """
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/users/{id}/posts/{n}": {
+        "get": {
+          "parameters": [
+            {"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}},
+            {"name": "n", "in": "path", "required": true, "schema": {"type": "integer", "format": "int32"}}
+          ],
+          "responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}
+        }
+      }
+    }
+  }"""
+)
+
+@test("a `*name` parameter is a `{name}` path parameter of a string")
+restParameter() = assertDocument(
+  router
+    get("/files/*rest", (rest: PathRest) -> rest.text),
+  """
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/files/{rest}": {
+        "get": {
+          "parameters": [{"name": "rest", "in": "path", "required": true, "schema": {"type": "string"}}],
+          "responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}
+        }
+      }
+    }
+  }"""
+)
+
+data Paging(
+    @Describe("The page to show") page: int = 1,
+    q: Option[string],
+    sort: string,
+) derives Query
+
+@test(
+  "query parameters: one with a default and an `Option` are not required, one with neither is"
+)
+queryParameters() = assertDocument(
+  router
+    get("/people", (p: Paging) -> s"page ${p.page}"),
+  """
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/people": {
+        "get": {
+          "parameters": [
+            {
+              "name": "page",
+              "in": "query",
+              "description": "The page to show",
+              "required": false,
+              "schema": {"type": "integer", "format": "int32"}
+            },
+            {"name": "q", "in": "query", "required": false, "schema": {"type": "string"}},
+            {"name": "sort", "in": "query", "required": true, "schema": {"type": "string"}}
+          ],
+          "responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}
+        }
+      }
+    }
+  }"""
+)
+
+@test("a summary alone, and an `About`'s summary, description, tags, name and parameter texts")
+abouts() = assertDocument(
+  router
+    get("/ping", () -> "pong", about = "Answers pong")
+    get(
+      "/users/:id",
+      (id: long) -> s"$id",
+      about = About(
+        "One user",
+        description = "The user of that number, if there is one",
+        tags = ["users", "public"],
+        name = "findUser",
+        parameters = {"id": "Their number"},
+      ),
+    ),
+  """
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/ping": {
+        "get": {
+          "summary": "Answers pong",
+          "responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}
+        }
+      },
+      "/users/{id}": {
+        "get": {
+          "tags": ["users", "public"],
+          "summary": "One user",
+          "description": "The user of that number, if there is one",
+          "operationId": "findUser",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "description": "Their number",
+              "required": true,
+              "schema": {"type": "integer", "format": "int64"}
+            }
+          ],
+          "responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}
+        }
+      }
+    }
+  }"""
+)
+
+@test(
+  "routes of mounted routers are under their full paths, prefixes' parameters included; one nothing reads is a string"
+)
+mounted()
+  val posts = router
+    get("/:post", (post: long) -> s"$post")
+  val orgs = router
+    mount("/orgs/:org/posts", posts)
+  assertDocument(
+    router
+      mount("/api", orgs),
+    """
+    {
+      "openapi": "3.1.1",
+      "info": {"title": "Test", "version": "1.0.0"},
+      "paths": {
+        "/api/orgs/{org}/posts/{post}": {
+          "get": {
+            "parameters": [
+              {"name": "org", "in": "path", "required": true, "schema": {"type": "string"}},
+              {"name": "post", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}}
+            ],
+            "responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}
+          }
+        }
+      }
+    }"""
+  )
+
+val sites = router
+  get("/", () -> "home")
+  host("api.example.com", router
+    get("/status", () -> "up"))
+
+@test("without a host, the document has the routes outside every `host`")
+anyHost() = assertDocument(
+  sites,
+  """
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {"/": {"get": {"responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}}}}
+  }"""
+)
+
+@test(
+  "with a host, the document has that host's routes alone, the host compared as turbine compares it"
+)
+oneHost()
+  val expected = """
+    {
+      "openapi": "3.1.1",
+      "info": {"title": "Test", "version": "1.0.0"},
+      "paths": {
+        "/status": {"get": {"responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}}}
+      }
+    }"""
+  assertDocument(sites, expected, host = Some("api.example.com"))
+  assertDocument(sites, expected, host = Some("API.Example.com."))
+  assertDocument(
+    sites,
+    """
+    {"openapi":"3.1.1","info":{"title":"Test","version":"1.0.0"},"paths":{}}""",
+    host = Some("other.example.com"),
+  )
+
+@test("a path's operations are in the specification's order and paths in their templates' order")
+order() = assertDocument(
+  router
+    post("/b", () -> ())
+    delete("/a", () -> ())
+    put("/a", () -> ())
+    get("/a", () -> ()),
+  """
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/a": {
+        "get": {"responses": {"204": {"description": "No Content"}}},
+        "put": {"responses": {"204": {"description": "No Content"}}},
+        "delete": {"responses": {"204": {"description": "No Content"}}}
+      },
+      "/b": {"post": {"responses": {"204": {"description": "No Content"}}}}
+    }
+  }"""
+)
+
+val raw: Handler = _ -> Response.text(200, "raw")
+
+@test(
+  "a raw handler's operation has its path parameters as strings and no responses; a method the specification has no operation for is left out"
+)
+rawHandlers() = assertDocument(
+  router
+    get("/raw/:id", raw)
+    route("PURGE", "/cache", raw),
+  """
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/raw/{id}": {
+        "get": {"parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}]}
+      }
+    }
+  }"""
+)
+
+@test("a streamed body is a required body of any content")
+streamedBody() = assertDocument(
+  router
+    post("/uploads", (b: BodyStream) -> "stored"),
+  """
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/uploads": {
+        "post": {
+          "requestBody": {"content": {"*/*": {}}, "required": true},
+          "responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}
+        }
+      }
+    }
+  }"""
+)
+
+@test("the served route answers the document as JSON, and is not in it")
+servedRoute()
+  val api = router
+    get("/ping", () -> "pong")
+  val served = openapi.served(api, info) match
+    Ok(r) -> r
+    Err(problems) -> fail(s"no document: $problems")
+  val response = TestClient(compiled(served)).get("/openapi.json")
+  assertEq(response.status, 200)
+  assertEq(response.header("Content-Type"), Some("application/json"))
+  assertEq(response.text, documentOf(api).render)
+  assertEq(parsed(response.text)("paths").keys, ["/ping"])
+
+@test("the served route at a path of its own, with servers")
+servedElsewhere()
+  val api = router
+    get("/ping", () -> "pong")
+  val servers = [Server("https://example.com")]
+  val served = openapi.served(api, info, at = "/docs/api.json", servers = servers) match
+    Ok(r) -> r
+    Err(problems) -> fail(s"no document: $problems")
+  val client = TestClient(compiled(served))
+  assertEq(client.get("/docs/api.json").text, documentOf(api, servers).render)
+  assertEq(client.get("/openapi.json").status, 404)
+
+@test("`handler` answers any request with the document it was given")
+handlerAnswers()
+  val h = openapi.handler(parsed("{\"a\":[1,2]}"))
+  val response = h(ServerRequest("GET", "/anything", Vector.empty[(string, string)](), "".utf8))
+  assertEq(response.status, 200)
+  assertEq(response.header("Content-Type"), Some("application/json"))
+  assertEq(response.text, "{\"a\":[1,2]}")

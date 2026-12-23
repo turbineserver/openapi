@@ -1,0 +1,458 @@
+module tests
+
+// Request bodies and responses carrying JSON Schemas: definitions lifted into components, a type read
+// and written as two components, recursive and generic types, answers of one status merged, the
+// schema of each parameter type, and the problems that leave a router without a document.
+import avin.net.http.{Response, ServerRequest}
+import dev.avinlang.json.{JsonSchema, RefType, SchemaDef, SchemaField, SchemaVariant, StringType}
+import dev.turbineserver.json_body.Json
+import dev.turbineserver.openapi.{DuplicateOperationId, SchemaClash, TemplateClash}
+
+import dev.turbineserver.turbine.{
+  About, Answer, Content, delete, FromRequest, get, InQuery, Input, Parameter, post, Reply, router,
+  Source, StatusError
+}
+
+private val userSchema = """
+  {
+    "type": "object",
+    "properties": {
+      "id": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807},
+      "name": {"type": "string"}
+    },
+    "required": ["id", "name"],
+    "additionalProperties": false
+  }"""
+
+@test(
+  "a `Json` body and a `Json` reply refer to their types' components; the reply is the default response"
+)
+bodyAndReply() = assertDocument(
+  router
+    post("/users", (u: Json[NewUser]) -> Json(User(1, u.value.name), status = 201)),
+  s"""
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/users": {
+        "post": {
+          "requestBody": {
+            "content": {"application/json": {"schema": {"$$ref": "#/components/schemas/tests.NewUser"}}},
+            "required": true
+          },
+          "responses": {
+            "default": {
+              "description": "The reply",
+              "content": {"application/json": {"schema": {"$$ref": "#/components/schemas/tests.User"}}}
+            }
+          }
+        }
+      }
+    },
+    "components": {
+      "schemas": {
+        "tests.NewUser": {
+          "type": "object",
+          "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+          "required": ["name", "email"]
+        },
+        "tests.User": $userSchema
+      }
+    }
+  }"""
+)
+
+@test("an `Option` reply adds a `404` response without content, before the default")
+optionReply() = assertDocument(
+  router
+    get("/users/:id", (id: long) -> if id == 0 then None else Some(Json(User(id, "someone")))),
+  s"""
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/users/{id}": {
+        "get": {
+          "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}}],
+          "responses": {
+            "404": {"description": "Not Found"},
+            "default": {
+              "description": "The reply",
+              "content": {"application/json": {"schema": {"$$ref": "#/components/schemas/tests.User"}}}
+            }
+          }
+        }
+      }
+    },
+    "components": {"schemas": {"tests.User": $userSchema}}
+  }"""
+)
+
+@test("a type several routes answer is one component")
+sharedType() = assertDocument(
+  router
+    get("/a", () -> Json(User(1, "a")))
+    get("/b", () -> Json(User(2, "b"))),
+  s"""
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/a": {
+        "get": {
+          "responses": {
+            "default": {
+              "description": "The reply",
+              "content": {"application/json": {"schema": {"$$ref": "#/components/schemas/tests.User"}}}
+            }
+          }
+        }
+      },
+      "/b": {
+        "get": {
+          "responses": {
+            "default": {
+              "description": "The reply",
+              "content": {"application/json": {"schema": {"$$ref": "#/components/schemas/tests.User"}}}
+            }
+          }
+        }
+      }
+    },
+    "components": {"schemas": {"tests.User": $userSchema}}
+  }"""
+)
+
+@test("a recursive type read is one component referring to itself")
+recursiveRead() = assertDocument(
+  router
+    post("/trees", (t: Json[Tree]) -> "planted"),
+  """
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/trees": {
+        "post": {
+          "requestBody": {
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/tests.Tree"}}},
+            "required": true
+          },
+          "responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}
+        }
+      }
+    },
+    "components": {
+      "schemas": {
+        "tests.Tree": {
+          "type": "object",
+          "properties": {
+            "name": {"type": "string"},
+            "children": {"type": "array", "items": {"$ref": "#/components/schemas/tests.Tree"}}
+          },
+          "required": ["name", "children"]
+        }
+      }
+    }
+  }"""
+)
+
+@test(
+  "a type read and written is two components, `-Input` and `-Output`, each referring to its own side"
+)
+readAndWritten() = assertDocument(
+  router
+    post("/trees", (t: Json[Tree]) -> Json(t.value)),
+  """
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/trees": {
+        "post": {
+          "requestBody": {
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/tests.Tree-Input"}}},
+            "required": true
+          },
+          "responses": {
+            "default": {
+              "description": "The reply",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/tests.Tree-Output"}}}
+            }
+          }
+        }
+      }
+    },
+    "components": {
+      "schemas": {
+        "tests.Tree-Input": {
+          "type": "object",
+          "properties": {
+            "name": {"type": "string"},
+            "children": {"type": "array", "items": {"$ref": "#/components/schemas/tests.Tree-Input"}}
+          },
+          "required": ["name", "children"]
+        },
+        "tests.Tree-Output": {
+          "type": "object",
+          "properties": {
+            "name": {"type": "string"},
+            "children": {"type": "array", "items": {"$ref": "#/components/schemas/tests.Tree-Output"}}
+          },
+          "required": ["name", "children"],
+          "additionalProperties": false
+        }
+      }
+    }
+  }"""
+)
+
+@test(
+  "a generic type's component is named with its arguments, each character a name may not hold as `_`"
+)
+genericType() = assertDocument(
+  router
+    get("/box", () -> Json(Box(3))),
+  """
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/box": {
+        "get": {
+          "responses": {
+            "default": {
+              "description": "The reply",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/tests.Box_int_"}}}
+            }
+          }
+        }
+      }
+    },
+    "components": {
+      "schemas": {
+        "tests.Box_int_": {
+          "type": "object",
+          "properties": {"value": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}},
+          "required": ["value"],
+          "additionalProperties": false
+        }
+      }
+    }
+  }"""
+)
+
+// A user, or the tree standing in their place.
+lookup(id: long) -> Result[Json[User], Json[Tree]] =
+  if id == 0 then Err(Json(Tree("none", []), status = 404)) else Ok(Json(User(id, "someone")))
+
+@test("answers of one status and one content type are one response of any of their schemas")
+mergedAnswers() = assertDocument(
+  router
+    get("/lookup/:id", (id: long) -> lookup(id)),
+  s"""
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/lookup/{id}": {
+        "get": {
+          "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}}],
+          "responses": {
+            "default": {
+              "description": "The reply",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "anyOf": [
+                      {"$$ref": "#/components/schemas/tests.User"},
+                      {"$$ref": "#/components/schemas/tests.Tree"}
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "components": {
+      "schemas": {
+        "tests.Tree": {
+          "type": "object",
+          "properties": {
+            "name": {"type": "string"},
+            "children": {"type": "array", "items": {"$$ref": "#/components/schemas/tests.Tree"}}
+          },
+          "required": ["name", "children"],
+          "additionalProperties": false
+        },
+        "tests.User": $userSchema
+      }
+    }
+  }"""
+)
+
+// The type `name` of the built-in module.
+private plain(name: string) -> FieldType = FieldType(name, "", Vector.empty[FieldType](), false)
+
+// An input that reads query parameters of every kind of type.
+data Kinds()
+
+impl Input for Kinds
+  static source() -> Source = FromRequest
+  static read(r: ServerRequest, param: string) -> Result[Kinds, StatusError] = Ok(Kinds)
+  static parameters() -> Vector[Parameter] = [
+    Parameter("b", InQuery, [plain("bool")], true),
+    Parameter("r", InQuery, [plain("real")], true),
+    Parameter(
+      "u",
+      InQuery,
+      [FieldType("Uuid", "avin.uuid", Vector.empty[FieldType](), false)],
+      true,
+    ),
+    Parameter("c", InQuery, [FieldType("Color", "tests", Vector.empty[FieldType](), false)], true),
+    Parameter("none", InQuery, Vector.empty[FieldType](), false),
+    Parameter("two", InQuery, [plain("int"), plain("string")], true),
+  ]
+
+@test(
+  "a parameter's schema: `bool`, `real`, `Uuid`, a type of the program's own as a string, one of no type as a string, one of two types as both"
+)
+parameterTypes() = assertDocument(
+  router
+    get("/kinds", (k: Kinds) -> "ok"),
+  """
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {
+      "/kinds": {
+        "get": {
+          "parameters": [
+            {"name": "b", "in": "query", "required": true, "schema": {"type": "boolean"}},
+            {"name": "r", "in": "query", "required": true, "schema": {"type": "number", "format": "double"}},
+            {"name": "u", "in": "query", "required": true, "schema": {"type": "string", "format": "uuid"}},
+            {"name": "c", "in": "query", "required": true, "schema": {"type": "string"}},
+            {"name": "none", "in": "query", "required": false, "schema": {"type": "string"}},
+            {
+              "name": "two",
+              "in": "query",
+              "required": true,
+              "schema": {"allOf": [{"type": "integer", "format": "int32"}, {"type": "string"}]}
+            }
+          ],
+          "responses": {"200": {"description": "OK", "content": {"text/plain; charset=utf-8": {}}}}
+        }
+      }
+    }
+  }"""
+)
+
+// A schema of one definition, `name`, an object of the one string field `field`.
+private hand(name: string, field: string) -> JsonSchema = JsonSchema(
+  RefType(name),
+  [
+    SchemaDef(
+      name,
+      FieldType(name, "tests", Vector.empty[FieldType](), false),
+      None,
+      [SchemaVariant(name, [SchemaField(field, StringType, true)])],
+    ),
+  ],
+  true,
+)
+
+// A reply carrying the schema of `ThingA`.
+data ThingA()
+
+impl Reply for ThingA
+  toReply() -> Result[Response, StatusError] = Ok(Response.text(200, "a"))
+  static answers() -> Vector[Answer] = [
+    Answer(Some(200), Some(Content("application/json").withValue(hand("tests.Thing", "a")))),
+  ]
+
+// A reply carrying a schema of the same definition name as `ThingA`'s, with another field.
+data ThingB()
+
+impl Reply for ThingB
+  toReply() -> Result[Response, StatusError] = Ok(Response.text(200, "b"))
+  static answers() -> Vector[Answer] = [
+    Answer(Some(200), Some(Content("application/json").withValue(hand("tests.Thing", "b")))),
+  ]
+
+// A reply carrying a schema whose definition name becomes `tests.Thing_x_` as a component's.
+data ThingC()
+
+impl Reply for ThingC
+  toReply() -> Result[Response, StatusError] = Ok(Response.text(200, "c"))
+  static answers() -> Vector[Answer] = [
+    Answer(Some(200), Some(Content("application/json").withValue(hand("tests.Thing[x]", "c")))),
+  ]
+
+// A reply carrying a schema of the definition name `tests.Thing_x_` itself.
+data ThingD()
+
+impl Reply for ThingD
+  toReply() -> Result[Response, StatusError] = Ok(Response.text(200, "d"))
+  static answers() -> Vector[Answer] = [
+    Answer(Some(200), Some(Content("application/json").withValue(hand("tests.Thing_x_", "d")))),
+  ]
+
+@test("two different schemas of one definition name are a clash")
+schemaClash() = assertProblems(
+  router
+    get("/a", () -> ThingA)
+    get("/b", () -> ThingB),
+  [SchemaClash("tests.Thing")],
+)
+
+@test("the same hand-written schema on two routes is one component, not a clash")
+sameHandWritten() = assertEq(
+  documentOf(
+    router
+      get("/a", () -> ThingA)
+      get("/b", () -> ThingA)
+  )("components")("schemas").keys,
+  ["tests.Thing"],
+  )
+
+@test("two definition names that become one component name, with different schemas, are a clash")
+componentNameClash() = assertProblems(
+  router
+    get("/c", () -> ThingC)
+    get("/d", () -> ThingD),
+  [SchemaClash("tests.Thing_x_")],
+)
+
+@test("two templates that differ only in their parameters' names are a clash")
+templateClash() = assertProblems(
+  router
+    get("/users/:id", (id: long) -> "one")
+    delete("/users/:name", (name: string) -> ())
+    get("/users/:id/posts", (id: long) -> "posts"),
+  [TemplateClash("/users/{id}", "/users/{name}")],
+)
+
+@test("an operation name given to two routes is a problem, and every problem is given")
+duplicateName() = assertProblems(
+  router
+    get("/a", () -> "a", about = About("A", name = "same"))
+    get("/b", () -> "b", about = About("B", name = "same"))
+    get("/c", () -> ThingA)
+    get("/d", () -> ThingB),
+  [SchemaClash("tests.Thing"), DuplicateOperationId("same")],
+)
+
+@test("each problem's message")
+messages()
+  assertEq(SchemaClash("a.B").message, "two different schemas are the component `a.B`")
+  assertEq(
+    TemplateClash("/u/{id}", "/u/{name}").message,
+    "the paths `/u/{id}` and `/u/{name}` differ only in their parameters' names",
+  )
+  assertEq(
+    DuplicateOperationId("find").message,
+    "the operation name `find` is given to more than one route",
+  )
