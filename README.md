@@ -5,13 +5,13 @@ The [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.1) document of a
 themselves to `Router.endpoints()`, and a route serving it. Nothing is written twice: the paths and
 parameters come from the routes' patterns and handlers' types, the texts from each route's `about`, and
 the schemas of JSON bodies and replies from [json-body](https://github.com/turbineserver/json-body)'s
-`Json[T]`.
+`Json[T]` and its other reply types.
 
 ```hocon
 dependencies {
   turbine { git = "github.com/turbineserver/turbine", version = "0.0.19" }
-  openapi { git = "github.com/turbineserver/openapi", version = "0.0.1" }
-  json-body { git = "github.com/turbineserver/json-body", version = "0.0.7" }
+  openapi { git = "github.com/turbineserver/openapi", version = "0.0.2" }
+  json-body { git = "github.com/turbineserver/json-body", version = "0.0.8" }
   json { git = "github.com/avin-lang/json", version = "0.0.10" }
 }
 ```
@@ -20,7 +20,7 @@ dependencies {
 
 ```avin
 import dev.avinlang.json.{JsonDecoder, JsonEncoder}
-import dev.turbineserver.json_body.Json
+import dev.turbineserver.json_body.{Created, Json}
 import dev.turbineserver.openapi
 import dev.turbineserver.openapi.Info
 import dev.turbineserver.turbine.{About, get, post, router}
@@ -30,7 +30,7 @@ data NewUser(name: string, email: string) derives JsonDecoder
 data User(id: long, name: string) derives JsonEncoder
 
 val api = router
-  post("/users", (u: Json[NewUser]) -> Json(User(1, u.value.name), status = 201), about = "Sign up")
+  post("/users", (u: Json[NewUser]) -> Created(User(1, u.value.name)), about = "Sign up")
   get(
     "/users/:id",
     (id: long) -> if id == 1 then Some(Json(User(id, "Ada"))) else None,
@@ -53,8 +53,8 @@ that keeps the routes from having one. Its paths are:
         "required": true
       },
       "responses": {
-        "default": {
-          "description": "The reply",
+        "201": {
+          "description": "Created",
           "content": {"application/json": {"schema": {"$ref": "#/components/schemas/app.User"}}}
         }
       }
@@ -75,11 +75,11 @@ that keeps the routes from having one. Its paths are:
         }
       ],
       "responses": {
-        "404": {"description": "Not Found"},
-        "default": {
-          "description": "The reply",
+        "200": {
+          "description": "OK",
           "content": {"application/json": {"schema": {"$ref": "#/components/schemas/app.User"}}}
-        }
+        },
+        "404": {"description": "Not Found"}
       }
     }
   }
@@ -122,7 +122,7 @@ val described = openapi.document(
 | `About` | the operation's `summary`, `description`, `tags` and `operationId`, each left out where empty |
 | parameters | `path` parameters, always required, then `query` parameters, required where the type has no default and is no `Option`, each with its description |
 | body | the `requestBody`, required, with a media type for each `Content` it reads, or `*/*` where it says none, such as a streamed body |
-| answers | the `responses`, by status in order: a `string`'s `200`, a `unit`'s `204`, an `Option`'s `404` |
+| answers | the `responses`, by status in order: a `string`'s or a `Json[T]`'s `200`, a `Created[T]`'s `201`, an `Accepted[T]`'s `202`, a `unit`'s `204`, an `Option`'s `404` |
 
 **Parameter schemas.** A parameter read as an `int` or a `long` is an `integer` of the format `int32` or
 `int64`, a `real` a `number` (`double`), a `bool` a `boolean` and a `Uuid` a `string` (`uuid`). Any
@@ -132,8 +132,8 @@ types is all of their schemas (`allOf`). A `*name` parameter's value may hold `/
 parameter does not; the document says what turbine knows, and a reader takes `{name}` as the rest of
 the path.
 
-**Responses.** An answer whose status its type does not decide, as a `Json[T]` reply's, which is its
-value's, is the `default` response, after the numbered ones. Each is described by its status's reason
+**Responses.** An answer whose status its type does not decide, as a `JsonStatus[T]` reply's, which is
+its value's, is the `default` response, after the numbered ones. Each is described by its status's reason
 phrase, `default` by "The reply". Answers of one status are one response, and contents of one type in
 it one media type, of any of their schemas (`anyOf`) where they carry different ones. A raw `Handler`
 says nothing of what it answers, and its operation has no `responses`, which OpenAPI 3.1 allows.

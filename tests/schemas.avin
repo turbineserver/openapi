@@ -5,7 +5,7 @@ module tests
 // schema of each parameter type, and the problems that leave a router without a document.
 import avin.net.http.{Response, ServerRequest}
 import dev.avinlang.json.{JsonSchema, RefType, SchemaDef, SchemaField, SchemaVariant, StringType}
-import dev.turbineserver.json_body.Json
+import dev.turbineserver.json_body.{Accepted, Created, Json, JsonStatus}
 import dev.turbineserver.openapi.{DuplicateOperationId, SchemaClash, TemplateClash}
 
 import dev.turbineserver.turbine.{
@@ -24,12 +24,10 @@ private val userSchema = """
     "additionalProperties": false
   }"""
 
-@test(
-  "a `Json` body and a `Json` reply refer to their types' components; the reply is the default response"
-)
+@test("a `Json` body and a `Json` reply refer to their types' components; the reply is a `200`")
 bodyAndReply() = assertDocument(
   router
-    post("/users", (u: Json[NewUser]) -> Json(User(1, u.value.name), status = 201)),
+    post("/users", (u: Json[NewUser]) -> Json(User(1, u.value.name))),
   s"""
   {
     "openapi": "3.1.1",
@@ -42,8 +40,8 @@ bodyAndReply() = assertDocument(
             "required": true
           },
           "responses": {
-            "default": {
-              "description": "The reply",
+            "200": {
+              "description": "OK",
               "content": {"application/json": {"schema": {"$$ref": "#/components/schemas/tests.User"}}}
             }
           }
@@ -63,7 +61,69 @@ bodyAndReply() = assertDocument(
   }"""
 )
 
-@test("an `Option` reply adds a `404` response without content, before the default")
+// The document of one route answering a `User` at `/users`, with `responses`.
+private userReplies(responses: string) -> string = s"""
+  {
+    "openapi": "3.1.1",
+    "info": {"title": "Test", "version": "1.0.0"},
+    "paths": {"/users": {"get": {"responses": $responses}}},
+    "components": {"schemas": {"tests.User": $userSchema}}
+  }"""
+
+// A response of `status` described by `description`, carrying a `User`.
+private userResponse(status: string, description: string) -> string = s"""
+  "$status": {
+    "description": "$description",
+    "content": {"application/json": {"schema": {"$$ref": "#/components/schemas/tests.User"}}}
+  }"""
+
+@test("a `Created` reply is the `201` response")
+createdReply() = assertDocument(
+  router
+    get("/users", () -> Created(User(1, "a"))),
+  userReplies("{" + userResponse("201", "Created") + "}"),
+)
+
+@test("a `Created` reply with a location is the same `201` response")
+createdAtReply() = assertDocument(
+  router
+    get("/users", () -> Created(User(1, "a"), location = Some("/users/1"))),
+  userReplies("{" + userResponse("201", "Created") + "}"),
+)
+
+@test("an `Accepted` reply is the `202` response")
+acceptedReply() = assertDocument(
+  router
+    get("/users", () -> Accepted(User(1, "a"))),
+  userReplies("{" + userResponse("202", "Accepted") + "}"),
+)
+
+@test("a `JsonStatus` reply, whose status its value holds, is the default response")
+statusReply() = assertDocument(
+  router
+    get("/users", () -> JsonStatus(User(1, "a"), 201)),
+  userReplies("{" + userResponse("default", "The reply") + "}"),
+)
+
+@test("an `Option` of a `Created` reply is the `201` response and a `404` without content")
+optionCreated() = assertDocument(
+  router
+    get("/users", () -> Some(Created(User(1, "a")))),
+  userReplies(
+    "{" + userResponse("201", "Created") + ", \"404\": {\"description\": \"Not Found\"}}"
+  ),
+)
+
+@test("an `Option` of a `JsonStatus` reply has its `404` response before the default")
+optionStatus() = assertDocument(
+  router
+    get("/users", () -> Some(JsonStatus(User(1, "a"), 200))),
+  userReplies(
+    "{\"404\": {\"description\": \"Not Found\"}, " + userResponse("default", "The reply") + "}"
+  ),
+)
+
+@test("an `Option` reply adds a `404` response without content, after the `200`")
 optionReply() = assertDocument(
   router
     get("/users/:id", (id: long) -> if id == 0 then None else Some(Json(User(id, "someone")))),
@@ -76,11 +136,11 @@ optionReply() = assertDocument(
         "get": {
           "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}}],
           "responses": {
-            "404": {"description": "Not Found"},
-            "default": {
-              "description": "The reply",
+            "200": {
+              "description": "OK",
               "content": {"application/json": {"schema": {"$$ref": "#/components/schemas/tests.User"}}}
-            }
+            },
+            "404": {"description": "Not Found"}
           }
         }
       }
@@ -102,8 +162,8 @@ sharedType() = assertDocument(
       "/a": {
         "get": {
           "responses": {
-            "default": {
-              "description": "The reply",
+            "200": {
+              "description": "OK",
               "content": {"application/json": {"schema": {"$$ref": "#/components/schemas/tests.User"}}}
             }
           }
@@ -112,8 +172,8 @@ sharedType() = assertDocument(
       "/b": {
         "get": {
           "responses": {
-            "default": {
-              "description": "The reply",
+            "200": {
+              "description": "OK",
               "content": {"application/json": {"schema": {"$$ref": "#/components/schemas/tests.User"}}}
             }
           }
@@ -176,8 +236,8 @@ readAndWritten() = assertDocument(
             "required": true
           },
           "responses": {
-            "default": {
-              "description": "The reply",
+            "200": {
+              "description": "OK",
               "content": {"application/json": {"schema": {"$ref": "#/components/schemas/tests.Tree-Output"}}}
             }
           }
@@ -222,8 +282,8 @@ genericType() = assertDocument(
       "/box": {
         "get": {
           "responses": {
-            "default": {
-              "description": "The reply",
+            "200": {
+              "description": "OK",
               "content": {"application/json": {"schema": {"$ref": "#/components/schemas/tests.Box_int_"}}}
             }
           }
@@ -245,7 +305,12 @@ genericType() = assertDocument(
 
 // A user, or the tree standing in their place.
 lookup(id: long) -> Result[Json[User], Json[Tree]] =
-  if id == 0 then Err(Json(Tree("none", []), status = 404)) else Ok(Json(User(id, "someone")))
+  if id == 0 then Err(Json(Tree("none", []))) else Ok(Json(User(id, "someone")))
+
+// The same, each with a status its value holds.
+private chosen(id: long) -> Result[JsonStatus[User], JsonStatus[Tree]] =
+  if id == 0 then Err(JsonStatus(Tree("none", []), 404))
+  else Ok(JsonStatus(User(id, "someone"), 200))
 
 @test("answers of one status and one content type are one response of any of their schemas")
 mergedAnswers() = assertDocument(
@@ -260,8 +325,8 @@ mergedAnswers() = assertDocument(
         "get": {
           "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}}],
           "responses": {
-            "default": {
-              "description": "The reply",
+            "200": {
+              "description": "OK",
               "content": {
                 "application/json": {
                   "schema": {
@@ -293,6 +358,32 @@ mergedAnswers() = assertDocument(
     }
   }"""
 )
+
+@test("answers whose statuses their values hold are one default response of any of their schemas")
+mergedDefaults() = assertEq(
+  documentOf(
+    router
+      get("/lookup/:id", (id: long) -> chosen(id))
+  )("paths")("/lookup/{id}")("get")("responses").render,
+  parsed(
+  """
+    {
+      "default": {
+        "description": "The reply",
+        "content": {
+          "application/json": {
+            "schema": {
+              "anyOf": [
+                {"$ref": "#/components/schemas/tests.User"},
+                {"$ref": "#/components/schemas/tests.Tree"}
+              ]
+            }
+          }
+        }
+      }
+    }"""
+  ).render,
+  )
 
 // The type `name` of the built-in module.
 private plain(name: string) -> FieldType = FieldType(name, "", Vector.empty[FieldType](), false)

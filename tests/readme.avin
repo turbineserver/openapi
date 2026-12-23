@@ -12,7 +12,7 @@ import dev.turbineserver.turbine.testing.TestClient
 val readmeApi = router
   post(
     "/users",
-    (u: json_body.Json[NewUser]) -> json_body.Json(User(1, u.value.name), status = 201),
+    (u: json_body.Json[NewUser]) -> json_body.Created(User(1, u.value.name)),
     about = "Sign up",
   )
   get(
@@ -48,8 +48,8 @@ readmePaths()
               "required": true
             },
             "responses": {
-              "default": {
-                "description": "The reply",
+              "201": {
+                "description": "Created",
                 "content": {"application/json": {"schema": {"$ref": "#/components/schemas/tests.User"}}}
               }
             }
@@ -70,11 +70,11 @@ readmePaths()
               }
             ],
             "responses": {
-              "404": {"description": "Not Found"},
-              "default": {
-                "description": "The reply",
+              "200": {
+                "description": "OK",
                 "content": {"application/json": {"schema": {"$ref": "#/components/schemas/tests.User"}}}
-              }
+              },
+              "404": {"description": "Not Found"}
             }
           }
         }
