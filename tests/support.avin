@@ -71,22 +71,20 @@ problemsOf(d: Json) -> Vector[string]
   val described = d.get("info").getOrElse(Json.Null)
   for k in ["title", "version"]
     if described.get(k).flatMap(v -> v.asString).isEmpty then out.addOne(s"no info $k")
-  val components = d.get("components").flatMap(c -> c.get("schemas")).map(s -> s.keys).getOrElse(
-    Vector.empty[string]()
-  )
+  val components = d.get("components").flatMap(c -> c.get("schemas")).map(s -> s.keys).getOrElse(Vector.empty[string]())
   for c in components
-    if not c.chars.forall(
-      ch -> int(ch) < 128 and ch.isLetterOrDigit or ch == '.' or ch == '-' or ch == '_'
-    )
+    if not c.chars.forall(ch -> int(ch) < 128 and ch.isLetterOrDigit
+        or ch == '.'
+        or ch == '-'
+        or ch == '_')
       out.addOne(s"component name $c")
   for ref in refsIn(d)
     if not (ref.startsWith("#/components/schemas/") and components.contains(ref.drop(21)))
       out.addOne(s"dangling $ref")
   for (path, item) in d("paths").asMembers.get
     if not path.startsWith("/") then out.addOne(s"path $path")
-    val placeholders = path.split("/").filter(s -> s.startsWith("{")).map(
-      s -> s.drop(1).dropRight(1)
-    )
+    val placeholders =
+      path.split("/").filter(s -> s.startsWith("{")).map(s -> s.drop(1).dropRight(1))
     for (method, op) in item.asMembers.get
       if not operationKeys.contains(method) then out.addOne(s"method $method")
       val parameters = op.get("parameters").flatMap(p -> p.asVector).getOrElse(Vector.empty[Json]())
@@ -94,35 +92,30 @@ problemsOf(d: Json) -> Vector[string]
         val name = p.get("name").flatMap(v -> v.asString).getOrElse("")
         val place = p.get("in").flatMap(v -> v.asString).getOrElse("")
         if name.isEmpty then out.addOne(s"$method $path: a parameter without a name")
-        if not ["path", "query", "header"].contains(place) then out.addOne(
-          s"$method $path $name: in $place"
-        )
+        if not ["path", "query", "header"].contains(place)
+          out.addOne(s"$method $path $name: in $place")
         if parameters.count(q -> q.get("name") == p.get("name") and q.get("in") == p.get("in")) > 1
           out.addOne(s"$method $path $name: twice in $place")
         if place == "header" and ["accept", "content-type", "authorization"].contains(name.toLower)
           out.addOne(s"$method $path $name: an ignored header")
         if not p.has("schema") then out.addOne(s"$method $path $name: no schema")
-        if place == "path" and not (p.get("required") == Some(Json.Bool(true))) then out.addOne(
-          s"$method $path $name: not required"
-        )
-        if place == "path" and not placeholders.contains(name) then out.addOne(
-          s"$method $path $name: not in the template"
-        )
+        if place == "path" and not (p.get("required") == Some(Json.Bool(true)))
+          out.addOne(s"$method $path $name: not required")
+        if place == "path" and not placeholders.contains(name)
+          out.addOne(s"$method $path $name: not in the template")
       for name in placeholders
-        if not parameters.exists(
-          p -> p.get("name") == Some(Json.Str(name)) and p.get("in") == Some(Json.Str("path"))
-        )
+        if not parameters.exists(p -> p.get("name") == Some(Json.Str(name))
+            and p.get("in") == Some(Json.Str("path")))
           out.addOne(s"$method $path: no parameter $name")
       if op.get("requestBody") is Some(b)
-        if b.get("content").map(c -> c.size).getOrElse(0) == 0 then out.addOne(
-          s"$method $path: no content"
-        )
-      for (status, response) in op.get("responses").flatMap(r -> r.asMembers).getOrElse(
-        Vector.empty[(string, Json)]()
-      )
-        if response.get("description").flatMap(v -> v.asString).isEmpty then out.addOne(
-          s"$method $path $status: no description"
-        )
+        if b.get("content").map(c -> c.size).getOrElse(0) == 0
+          out.addOne(s"$method $path: no content")
+      for (
+        status,
+        response,
+      ) in op.get("responses").flatMap(r -> r.asMembers).getOrElse(Vector.empty[(string, Json)]())
+        if response.get("description").flatMap(v -> v.asString).isEmpty
+          out.addOne(s"$method $path $status: no description")
   out.toVector
 
 // Every `$ref` in `j`.

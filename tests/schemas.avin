@@ -217,9 +217,7 @@ recursiveRead() = assertDocument(
   }"""
 )
 
-@test(
-  "a type read and written is two components, `-Input` and `-Output`, each referring to its own side"
-)
+@test("a type read and written is two components, `-Input` and `-Output`, each referring to its own side")
 readAndWritten() = assertDocument(
   router
     post("/trees", (t: Json[Tree]) -> Json(t.value)),
@@ -267,9 +265,7 @@ readAndWritten() = assertDocument(
   }"""
 )
 
-@test(
-  "a generic type's component is named with its arguments, each character a name may not hold as `_`"
-)
+@test("a generic type's component is named with its arguments, each character a name may not hold as `_`")
 genericType() = assertDocument(
   router
     get("/box", () -> Json(Box(3))),
@@ -399,7 +395,7 @@ private hand(name: string, field: string) -> JsonSchema = JsonSchema(
 )
 
 // A reply carrying the schema of `ThingA`.
-data ThingA()
+data ThingA
 
 impl Reply for ThingA
   toReply() -> Result[Response, StatusError] = Ok(Response.text(200, "a"))
@@ -408,7 +404,7 @@ impl Reply for ThingA
   ]
 
 // A reply carrying a schema of the same definition name as `ThingA`'s, with another field.
-data ThingB()
+data ThingB
 
 impl Reply for ThingB
   toReply() -> Result[Response, StatusError] = Ok(Response.text(200, "b"))
@@ -417,7 +413,7 @@ impl Reply for ThingB
   ]
 
 // A reply carrying a schema whose definition name becomes `tests.Thing_x_` as a component's.
-data ThingC()
+data ThingC
 
 impl Reply for ThingC
   toReply() -> Result[Response, StatusError] = Ok(Response.text(200, "c"))
@@ -426,7 +422,7 @@ impl Reply for ThingC
   ]
 
 // A reply carrying a schema of the definition name `tests.Thing_x_` itself.
-data ThingD()
+data ThingD
 
 impl Reply for ThingD
   toReply() -> Result[Response, StatusError] = Ok(Response.text(200, "d"))

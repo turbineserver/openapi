@@ -15,7 +15,7 @@ import dev.turbineserver.turbine.{
 
 // An input of one query parameter for each of `Shaped`'s schemas, so every shape of one can be said
 // without a type to read it.
-data Shaped()
+data Shaped
 
 private shaped(name: string, schema: ParamSchema) -> Parameter =
   Parameter(name, InQuery, Vector.empty[FieldType](), false, schemas = [schema])
@@ -54,46 +54,42 @@ private parametersAt(r: Router, path: string) -> Json
   d("paths")(path)("get")("parameters")
 
 // Each parameter of `ps` as its name and its schema.
-private schemasByName(ps: Json) -> Vector[(string, string)] = ps.asVector.get.map(
-  p -> (p("name").asString.get, p("schema").render)
-)
+private schemasByName(ps: Json) -> Vector[(string, string)] =
+  ps.asVector.get.map(p -> (p("name").asString.get, p("schema").render))
 
 // The schema of each name, written as `render` writes it.
-private rendered(expected: Vector[(string, string)]) -> Vector[(string, string)] = expected.map(
-  e -> (e.0, parsed(e.1).render)
-)
+private rendered(expected: Vector[(string, string)]) -> Vector[(string, string)] =
+  expected.map(e -> (e.0, parsed(e.1).render))
 
 @test("each kind of value is its JSON Schema keywords, then its format and description")
 everyShape() = assertEq(
   schemasByName(parametersAt(router().get("/shaped", (s: Shaped) -> "ok"), "/shaped")),
-  rendered(
-    [
-      ("text", "{\"type\": \"string\"}"),
-      ("pattern", "{\"type\": \"string\", \"pattern\": \"^[a-z]+$\"}"),
-      ("shortest", "{\"type\": \"string\", \"minLength\": 0}"),
-      ("longest", "{\"type\": \"string\", \"maxLength\": 8}"),
-      ("bounded", "{\"type\": \"string\", \"pattern\": \"a\", \"minLength\": 1, \"maxLength\": 8}"),
-      ("integer", "{\"type\": \"integer\"}"),
-      ("least", "{\"type\": \"integer\", \"minimum\": 0}"),
-      ("most", "{\"type\": \"integer\", \"maximum\": -1}"),
-      (
-        "longs",
-        "{\"type\": \"integer\", \"minimum\": -9223372036854775807, \"maximum\": 9223372036854775807}",
-      ),
-      ("real", "{\"type\": \"number\"}"),
-      ("ratio", "{\"type\": \"number\", \"minimum\": 0.5, \"maximum\": 10.0}"),
-      ("infinite", "{\"type\": \"number\"}"),
-      ("nan", "{\"type\": \"number\", \"maximum\": 1.5}"),
-      ("flag", "{\"type\": \"boolean\"}"),
-      ("choice", "{\"type\": \"string\", \"enum\": [\"b\", \"a\"]}"),
-      ("formatted", "{\"type\": \"string\", \"format\": \"email\"}"),
-      ("described", "{\"type\": \"string\", \"description\": \"A name\"}"),
-      (
-        "both",
-        "{\"type\": \"integer\", \"minimum\": 1, \"format\": \"int64\", \"description\": \"A number\"}",
-      ),
-    ]
-  ),
+  rendered([
+    ("text", "{\"type\": \"string\"}"),
+    ("pattern", "{\"type\": \"string\", \"pattern\": \"^[a-z]+$\"}"),
+    ("shortest", "{\"type\": \"string\", \"minLength\": 0}"),
+    ("longest", "{\"type\": \"string\", \"maxLength\": 8}"),
+    ("bounded", "{\"type\": \"string\", \"pattern\": \"a\", \"minLength\": 1, \"maxLength\": 8}"),
+    ("integer", "{\"type\": \"integer\"}"),
+    ("least", "{\"type\": \"integer\", \"minimum\": 0}"),
+    ("most", "{\"type\": \"integer\", \"maximum\": -1}"),
+    (
+      "longs",
+      "{\"type\": \"integer\", \"minimum\": -9223372036854775807, \"maximum\": 9223372036854775807}",
+    ),
+    ("real", "{\"type\": \"number\"}"),
+    ("ratio", "{\"type\": \"number\", \"minimum\": 0.5, \"maximum\": 10.0}"),
+    ("infinite", "{\"type\": \"number\"}"),
+    ("nan", "{\"type\": \"number\", \"maximum\": 1.5}"),
+    ("flag", "{\"type\": \"boolean\"}"),
+    ("choice", "{\"type\": \"string\", \"enum\": [\"b\", \"a\"]}"),
+    ("formatted", "{\"type\": \"string\", \"format\": \"email\"}"),
+    ("described", "{\"type\": \"string\", \"description\": \"A name\"}"),
+    (
+      "both",
+      "{\"type\": \"integer\", \"minimum\": 1, \"format\": \"int64\", \"description\": \"A number\"}",
+    ),
+  ]),
 )
 
 data Plain(s: string, i: int, l: long, r: real, b: bool, u: Uuid, maybe: Option[Uuid]) derives Query
@@ -101,17 +97,15 @@ data Plain(s: string, i: int, l: long, r: real, b: bool, u: Uuid, maybe: Option[
 @test("the built-in types, and an `Option` of one as the type it holds")
 builtInTypes() = assertEq(
   schemasByName(parametersAt(router().get("/plain", (p: Plain) -> "ok"), "/plain")),
-  rendered(
-    [
-      ("s", "{\"type\": \"string\"}"),
-      ("i", "{\"type\": \"integer\", \"format\": \"int32\"}"),
-      ("l", "{\"type\": \"integer\", \"format\": \"int64\"}"),
-      ("r", "{\"type\": \"number\", \"format\": \"double\"}"),
-      ("b", "{\"type\": \"boolean\"}"),
-      ("u", "{\"type\": \"string\", \"format\": \"uuid\"}"),
-      ("maybe", "{\"type\": \"string\", \"format\": \"uuid\"}"),
-    ]
-  ),
+  rendered([
+    ("s", "{\"type\": \"string\"}"),
+    ("i", "{\"type\": \"integer\", \"format\": \"int32\"}"),
+    ("l", "{\"type\": \"integer\", \"format\": \"int64\"}"),
+    ("r", "{\"type\": \"number\", \"format\": \"double\"}"),
+    ("b", "{\"type\": \"boolean\"}"),
+    ("u", "{\"type\": \"string\", \"format\": \"uuid\"}"),
+    ("maybe", "{\"type\": \"string\", \"format\": \"uuid\"}"),
+  ]),
 )
 
 // A ticket's number, of the program's own, read from the path, the query and a header.
@@ -145,24 +139,21 @@ data Linked(after: Option[TicketId], note: Note) derives Query
 
 data Acting(parent: TicketId) derives Headers
 
-private val ticket = "{\"type\": \"integer\", \"minimum\": 1, \"format\": \"int64\", \"description\": \"A ticket\"}"
+private val ticket =
+  "{\"type\": \"integer\", \"minimum\": 1, \"format\": \"int64\", \"description\": \"A ticket\"}"
 
 @test("a type of the program's own says its schema in the path, the query and the headers")
 ownTypes() = assertEq(
-  schemasByName(
-    parametersAt(
-      router().get("/tickets/:id", (id: TicketId, l: Linked, a: Acting) -> "ok"),
-      "/tickets/{id}",
-    ),
-  ),
-  rendered(
-    [
-      ("id", ticket),
-      ("after", ticket),
-      ("note", "{\"type\": \"string\"}"),
-      ("parent", ticket),
-    ]
-  ),
+  schemasByName(parametersAt(
+    router().get("/tickets/:id", (id: TicketId, l: Linked, a: Acting) -> "ok"),
+    "/tickets/{id}",
+  )),
+  rendered([
+    ("id", ticket),
+    ("after", ticket),
+    ("note", "{\"type\": \"string\"}"),
+    ("parent", ticket),
+  ]),
 )
 
 @test("the description of a type is the schema's, and the route's is the parameter's")
@@ -185,24 +176,18 @@ data Counted(id: int) derives Query
 
 @test("a parameter read as two types is all of their schemas")
 twoTypes() = assertEq(
-  schemasByName(
-    parametersAt(router().get("/two", (n: Numbered, l: Labelled) -> "ok"), "/two"),
-  ),
-  rendered(
-    [
-      (
-        "id",
-        "{\"allOf\": [{\"type\": \"integer\", \"format\": \"int32\"}, {\"type\": \"string\"}]}",
-      ),
-    ]
-  ),
+  schemasByName(parametersAt(router().get("/two", (n: Numbered, l: Labelled) -> "ok"), "/two")),
+  rendered([
+    (
+      "id",
+      "{\"allOf\": [{\"type\": \"integer\", \"format\": \"int32\"}, {\"type\": \"string\"}]}",
+    ),
+  ]),
 )
 
 @test("a parameter read twice as one type has its schema once")
 oneTypeTwice() = assertEq(
-  schemasByName(
-    parametersAt(router().get("/twice", (n: Numbered, c: Counted) -> "ok"), "/twice"),
-  ),
+  schemasByName(parametersAt(router().get("/twice", (n: Numbered, c: Counted) -> "ok"), "/twice")),
   rendered([("id", "{\"type\": \"integer\", \"format\": \"int32\"}")]),
 )
 

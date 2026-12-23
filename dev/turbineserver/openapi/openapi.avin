@@ -165,9 +165,8 @@ private operationJson(e: Endpoint, names: Naming) -> Json
     if not a.description.isEmpty then members.addOne(("description", Json.Str(a.description)))
     if not a.name.isEmpty then members.addOne(("operationId", Json.Str(a.name)))
   val parameters = e.parameters.filter(p -> not leftOut(p))
-  if parameters.length > 0 then members.addOne(
-    ("parameters", Json.Arr(parameters.map(parameterJson)))
-  )
+  if parameters.length > 0
+    members.addOne(("parameters", Json.Arr(parameters.map(parameterJson))))
   if e.signature is Some(s)
     if s.body is Some(b) then members.addOne(("requestBody", bodyJson(b, names)))
     val answers = s.answers
@@ -336,9 +335,8 @@ private naming(met: Vector[Met]) -> Naming
       val bodies = met.filter(m -> m.name == name and m.closed == closed)
       if bodies.length > 1 then problems.addOne(SchemaClash(name))
       if bodies.length > 0 then chosen.addOne(bodies(0))
-  val split = names.filter(
-    n -> chosen.filter(m -> m.name == n).map(m -> m.body).distinct.length == 2
-  )
+  val split =
+    names.filter(n -> chosen.filter(m -> m.name == n).map(m -> m.body).distinct.length == 2)
   val keyOf = (m: Met) ->
     val suffix = if not split.contains(m.name) then "" else if m.closed then "-Output" else "-Input"
     componentName(m.name) + suffix

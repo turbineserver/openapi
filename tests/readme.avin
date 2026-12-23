@@ -100,13 +100,11 @@ readmeServed()
 
 @test("README: info and servers")
 readmeInfo()
-  val described = made(
-    openapi.document(
-      readmeApi,
-      Info("Users", "1.0.0", description = "Everyone who signed up"),
-      servers = [Server("https://api.example.com", "Production")],
-    )
-  )
+  val described = made(openapi.document(
+    readmeApi,
+    Info("Users", "1.0.0", description = "Everyone who signed up"),
+    servers = [Server("https://api.example.com", "Production")],
+  ))
   assertEq(
     described("info").render,
     "{\"title\":\"Users\",\"description\":\"Everyone who signed up\",\"version\":\"1.0.0\"}",
@@ -142,9 +140,8 @@ val readmeSites = router
 
 @test("README: the document of one host")
 readmeHost()
-  val apiDoc = made(
-    openapi.document(readmeSites, Info("Users", "1.0.0"), host = Some("api.example.com"))
-  )
+  val apiDoc =
+    made(openapi.document(readmeSites, Info("Users", "1.0.0"), host = Some("api.example.com")))
   assertEq(apiDoc("paths").keys, ["/users", "/users/{id}"])
   assertEq(made(openapi.document(readmeSites, Info("Users", "1.0.0")))("paths").keys, ["/"])
 

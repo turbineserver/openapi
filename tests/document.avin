@@ -92,9 +92,7 @@ data Paging(
     sort: string,
 ) derives Query
 
-@test(
-  "query parameters: one with a default and an `Option` are not required, one with neither is"
-)
+@test("query parameters: one with a default and an `Option` are not required, one with neither is")
 queryParameters() = assertDocument(
   router
     get("/people", (p: Paging) -> s"page ${p.page}"),
@@ -171,9 +169,7 @@ abouts() = assertDocument(
   }"""
 )
 
-@test(
-  "routes of mounted routers are under their full paths, prefixes' parameters included; one nothing reads is a string"
-)
+@test("routes of mounted routers are under their full paths, prefixes' parameters included; one nothing reads is a string")
 mounted()
   val posts = router
     get("/:post", (post: long) -> s"$post")
@@ -200,9 +196,7 @@ mounted()
     }"""
   )
 
-@test(
-  "a mounted handler taking more path inputs than its pattern binds types the prefix's parameter"
-)
+@test("a mounted handler taking more path inputs than its pattern binds types the prefix's parameter")
 mountedPrefixRead()
   val posts = router
     get("/:post", (org: long, post: int) -> s"$org $post")
@@ -251,9 +245,7 @@ data Caller(
     maxForwards: int = 10,
 ) derives Headers
 
-@test(
-  "header parameters are named in lower case; one with a default and an `Option` are not required, one with neither is"
-)
+@test("header parameters are named in lower case; one with a default and an `Option` are not required, one with neither is")
 headerParameters() = assertDocument(
   router
     get("/me", (c: Caller) -> c.apiKey),
@@ -376,9 +368,7 @@ anyHost() = assertDocument(
   }"""
 )
 
-@test(
-  "with a host, the document has that host's routes alone, the host compared as turbine compares it"
-)
+@test("with a host, the document has that host's routes alone, the host compared as turbine compares it")
 oneHost()
   val expected = """
     {
@@ -421,9 +411,7 @@ order() = assertDocument(
 
 val raw: Handler = _ -> Response.text(200, "raw")
 
-@test(
-  "a raw handler's operation has its path parameters as strings and no responses; a method the specification has no operation for is left out"
-)
+@test("a raw handler's operation has its path parameters as strings and no responses; a method the specification has no operation for is left out")
 rawHandlers() = assertDocument(
   router
     get("/raw/:id", raw)
