@@ -173,8 +173,8 @@ rangedFieldsAsBase() = assertDocument(
 // TODO: un-ignore when json's schema carries a ranged field's interval, and delete
 // `rangedFieldsAsBase`
 @test(
-  "a ranged field is described with its interval, read or written",
-  ignore: "json 0.0.13's schema describes a ranged field as its base, without its interval",
+    "a ranged field is described with its interval, read or written",
+    ignore: "json 0.0.13's schema describes a ranged field as its base, without its interval",
 )
 rangedFields() = assertDocument(
   router
