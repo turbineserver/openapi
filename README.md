@@ -9,8 +9,8 @@ the schemas of JSON bodies and replies from [json-body](https://github.com/turbi
 
 ```hocon
 dependencies {
-  turbine { git = "github.com/turbineserver/turbine", version = "0.0.24" }
-  openapi { git = "github.com/turbineserver/openapi", version = "0.0.5" }
+  turbine { git = "github.com/turbineserver/turbine", version = "0.0.26" }
+  openapi { git = "github.com/turbineserver/openapi", version = "0.0.6" }
   json-body { git = "github.com/turbineserver/json-body", version = "0.0.9" }
   json { git = "github.com/avin-lang/json", version = "0.0.11" }
 }
