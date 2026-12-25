@@ -108,6 +108,85 @@ nestedOptionFields() = assertDocument(
   ),
 )
 
+type Percent = int within 0..100
+
+type Ratio = real within 0.0..1.0
+
+type Even = int where self rem 2 == 0
+
+type Code = string where not self.isEmpty
+
+data Checked(even: Even, code: Code) derives JsonDecoder
+
+data Passed(even: Even, code: Code) derives JsonEncoder
+
+private val predicateProperties = """
+  "properties": {
+    "even": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+    "code": {"type": "string"}
+  },
+  "required": ["even", "code"]"""
+
+@test("a predicate field is described as its base, read or written")
+predicateFields() = assertDocument(
+  router
+    post("/items", (c: Json[Checked]) -> Json(Passed(c.value.even, c.value.code))),
+  itemsDocument(
+    "tests.Checked",
+    "{\"type\": \"object\", " + predicateProperties + "}",
+    "tests.Passed",
+    "{\"type\": \"object\", " + predicateProperties + ", \"additionalProperties\": false}",
+  ),
+)
+
+data Rated(percent: Percent, ratio: Ratio) derives JsonDecoder
+
+data Scored(percent: Percent, ratio: Ratio) derives JsonEncoder
+
+private val rangedProperties = """
+  "properties": {
+    "percent": {"type": "integer", "minimum": 0, "maximum": 100},
+    "ratio": {"type": "number", "minimum": 0.0, "maximum": 1.0}
+  },
+  "required": ["percent", "ratio"]"""
+
+private val rangedAsBaseProperties = """
+  "properties": {
+    "percent": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+    "ratio": {"type": "number"}
+  },
+  "required": ["percent", "ratio"]"""
+
+// What the README says of a ranged field today; it goes when `rangedFields` is un-ignored.
+@test("a ranged field is described as its base, read or written")
+rangedFieldsAsBase() = assertDocument(
+  router
+    post("/items", (r: Json[Rated]) -> Json(Scored(r.value.percent, r.value.ratio))),
+  itemsDocument(
+    "tests.Rated",
+    "{\"type\": \"object\", " + rangedAsBaseProperties + "}",
+    "tests.Scored",
+    "{\"type\": \"object\", " + rangedAsBaseProperties + ", \"additionalProperties\": false}",
+  ),
+)
+
+// TODO: un-ignore when json's schema carries a ranged field's interval, and delete
+// `rangedFieldsAsBase`
+@test(
+  "a ranged field is described with its interval, read or written",
+  ignore: "json 0.0.13's schema describes a ranged field as its base, without its interval",
+)
+rangedFields() = assertDocument(
+  router
+    post("/items", (r: Json[Rated]) -> Json(Scored(r.value.percent, r.value.ratio))),
+  itemsDocument(
+    "tests.Rated",
+    "{\"type\": \"object\", " + rangedProperties + "}",
+    "tests.Scored",
+    "{\"type\": \"object\", " + rangedProperties + ", \"additionalProperties\": false}",
+  ),
+)
+
 @test("a reply that is a value of a format, not an object, has its schema in place")
 formatReply() = assertDocument(
   router
