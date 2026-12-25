@@ -196,7 +196,9 @@ mounted()
     }"""
   )
 
-@test("a mounted handler taking more path inputs than its pattern binds types the prefix's parameter")
+@test(
+  "a mounted handler taking more path inputs than its pattern binds types the prefix's parameter"
+)
 mountedPrefixRead()
   val posts = router
     get("/:post", (org: long, post: int) -> s"$org $post")
@@ -368,7 +370,9 @@ anyHost() = assertDocument(
   }"""
 )
 
-@test("with a host, the document has that host's routes alone, the host compared as turbine compares it")
+@test(
+  "with a host, the document has that host's routes alone, the host compared as turbine compares it"
+)
 oneHost()
   val expected = """
     {

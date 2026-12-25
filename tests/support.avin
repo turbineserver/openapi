@@ -71,7 +71,11 @@ problemsOf(d: Json) -> Vector[string]
   val described = d.get("info").getOrElse(Json.Null)
   for k in ["title", "version"]
     if described.get(k).flatMap(v -> v.asString).isEmpty then out.addOne(s"no info $k")
-  val components = d.get("components").flatMap(c -> c.get("schemas")).map(s -> s.keys).getOrElse(Vector.empty[string]())
+  val components = d
+    .get("components")
+    .flatMap(c -> c.get("schemas"))
+    .map(s -> s.keys)
+    .getOrElse(Vector.empty[string]())
   for c in components
     if not c.chars.forall(ch -> int(ch) < 128 and ch.isLetterOrDigit
         or ch == '.'
